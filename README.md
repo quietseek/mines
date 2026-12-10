@@ -69,28 +69,64 @@
 
 推荐使用 GitHub Container Registry 自动构建的多架构镜像（支持 `linux/amd64` 与 `linux/arm64`）：
 
-```bash
+```text
 ghcr.io/quietseek/mines:latest
 ```
 
-### 快速启动
+### 方式一：一条命令部署（`docker run`）
 
-1. 复制环境变量模板并设置管理员初始密码（8–128 位）：
-
-```bash
-cp .env.example .env
-```
-
-2. 拉取镜像并后台启动：
+将 `你的管理员密码` 替换为 8–128 位自定义密码后直接运行：
 
 ```bash
-docker compose pull
-docker compose up -d
+docker run -d \
+  --name minesweeper \
+  --restart unless-stopped \
+  -p 3000:3000 \
+  -e ADMIN_PASSWORD="你的管理员密码" \
+  -v mines-data:/app/data \
+  ghcr.io/quietseek/mines:latest
 ```
+
+### 方式二：Docker Compose 部署（推荐）
+
+无需克隆仓库，直接新建 `compose.yaml`：
+
+```yaml
+services:
+  minesweeper:
+    image: ghcr.io/quietseek/mines:latest
+    container_name: minesweeper
+    restart: unless-stopped
+    init: true
+    ports:
+      - "3000:3000"
+    environment:
+      ADMIN_PASSWORD: "你的管理员密码" # 首次启动必填（8-128位）
+      COOKIE_SECURE: "false"          # HTTPS 反代部署时改为 true
+      PUBLIC_ORIGIN: ""               # 例如 https://mines.example.com
+      VOICE_STUN_URLS: "stun:stun.cloudflare.com:3478"
+    volumes:
+      - mines-data:/app/data
+    mem_limit: 256m
+    cpus: 1
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  mines-data:
+```
+
+然后拉取并启动：
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+如使用本仓库自带的 [compose.yaml](compose.yaml)，先执行 `cp .env.example .env` 填写 `ADMIN_PASSWORD` 后运行上述命令即可。
 
 启动后访问：
 - 网页 / 移动端入口：`http://localhost:3000`
-- 管理后台：`http://localhost:3000/admin`（账号 `admin`，初始密码为 `.env` 中的 `ADMIN_PASSWORD`）
+- 管理后台：`http://localhost:3000/admin`（账号 `admin`，初始密码为配置的 `ADMIN_PASSWORD`）
 
 > [!IMPORTANT]
 > - `ADMIN_PASSWORD` 仅在首次初始化 `admin` 账号时生效，后续重启不会覆盖数据库中的密码；修改密码请在管理后台操作。
