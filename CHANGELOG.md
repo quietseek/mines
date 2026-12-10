@@ -1,0 +1,32 @@
+# 更新日志
+
+每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
+
+## v2.0.0
+
+<!-- 亮点：基于 Go + Wails3 + React + TypeScript 全面重构，支持三平台桌面端内置本地服、移动端 PWA 与 Docker 多架构部署 -->
+
+### 新增功能
+
+- **Wails3 原生桌面端（一体化内置本地服）**：
+  - 无边框窗口与右侧红绿灯窗口控制，支持顶栏拖拽移动与双击最大化/还原。
+  - 桌面端内置完整 Go 联机服务端，开箱即用；支持一键开启「局域网共享」并自动筛选展示本机局域网地址，同 Wi-Fi 手机浏览器可直接扫码/直连联机。
+  - 支持在登录页与顶栏随时管理、探测并切换多台远端 Docker 服务器，各服登录会话独立持久化。
+- **Go 纯静态联机服务端与 Docker 多架构镜像**：
+  - 采用纯 Go SQLite（`modernc.org/sqlite`，零 CGO）与原生 WebSocket 重写完整服务端，100% 兼容旧版 Node.js 版本的 SQLite 表结构与 `scrypt` 密码哈希。
+  - 发布多架构容器镜像 `ghcr.io/quietseek/mines`（`linux/amd64` + `linux/arm64`），支持一条 `docker run` 命令或 Docker Compose 极速部署。
+- **全新 React + TypeScript 响应式界面与移动端 PWA**：
+  - 沿用温润深炭灰（`#191b1d`）配色并提供深/浅色双主题切换，大幅精简提示文案，采用克制利落的小圆角仪器风格。
+  - 完整重构多人扫雷棋盘（含 `A–AD` / `1–16` 坐标、滚轮与双指捏合缩放、鼠标拖拽平移、手机长按插旗）、大厅实时在线房间横排列表、Web Audio 合成音效、WebRTC 房间语音、多难度排行榜与全宽管理后台。
+
+### 下载地址
+
+| 平台 | 安装包 / 镜像 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [Mines-2.0.0-mac-universal.dmg](https://github.com/quietseek/mines/releases/download/v2.0.0/Mines-2.0.0-mac-universal.dmg) |
+| Windows 10 / 11（安装版） | [Mines-2.0.0-win-x64-setup.exe](https://github.com/quietseek/mines/releases/download/v2.0.0/Mines-2.0.0-win-x64-setup.exe) |
+| Windows 10 / 11（便携版） | [Mines-2.0.0-win-x64-portable.exe](https://github.com/quietseek/mines/releases/download/v2.0.0/Mines-2.0.0-win-x64-portable.exe) |
+| Linux（Debian / Ubuntu） | [Mines-2.0.0-linux-amd64.deb](https://github.com/quietseek/mines/releases/download/v2.0.0/Mines-2.0.0-linux-amd64.deb) |
+| Docker 服务端（`amd64` / `arm64`） | `ghcr.io/quietseek/mines:2.0.0` |
+
+> Windows 需要 WebView2 运行时（系统通常已自带，安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）。
