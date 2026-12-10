@@ -1,0 +1,38 @@
+version: '3'
+
+info:
+  companyName: "Mines"
+  productName: "扫雷联机"
+  productIdentifier: "com.mines.together"
+  description: "多人实时合作扫雷桌面客户端"
+  copyright: "(c) 2026 Mines"
+  comments: "Cooperative Multiplayer Minesweeper"
+  version: "2.0.0"
+
+dev_mode:
+  root_path: .
+  log_level: warn
+  debounce: 1000
+  ignore:
+    dir:
+      - .git
+      - node_modules
+      - frontend
+      - bin
+      - data
+    file:
+      - .DS_Store
+      - .gitignore
+      - .gitkeep
+      - "*_test.go"
+    watched_extension:
+      - "*.go"
+    git_ignore: true
+  executes:
+    - cmd: wails3 build DEV=true
+      type: blocking
+    - cmd: wails3 task common:dev:frontend
+      type: background
+    - cmd: wails3 task run
+      type: primary
+      exit_policy: shutdown

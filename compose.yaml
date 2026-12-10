@@ -1,0 +1,26 @@
+services:
+  minesweeper:
+    image: ${MINES_IMAGE:-ghcr.io/quietseek/mines:latest}
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请先在 .env 中设置 ADMIN_PASSWORD，至少 8 位}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      VOICE_STUN_URLS: ${VOICE_STUN_URLS-stun:stun.cloudflare.com:3478}
+      VOICE_TURN_URLS: ${VOICE_TURN_URLS:-}
+      VOICE_TURN_SECRET: ${VOICE_TURN_SECRET:-}
+      VOICE_RELAY_ONLY: ${VOICE_RELAY_ONLY:-false}
+    volumes:
+      - mines-data:/app/data
+    restart: unless-stopped
+    container_name: minesweeper
+    init: true
+    mem_limit: 256m
+    cpus: 1
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  mines-data:

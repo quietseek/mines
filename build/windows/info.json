@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "2.0.0"
+	},
+	"info": {
+		"0409": {
+			"ProductVersion": "2.0.0",
+			"CompanyName": "Mines",
+			"FileDescription": "多人实时合作扫雷桌面客户端",
+			"LegalCopyright": "(c) 2026 Mines",
+			"ProductName": "扫雷联机",
+			"Comments": "Cooperative Multiplayer Minesweeper"
+		}
+	}
+}

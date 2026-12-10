@@ -1,0 +1,302 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+type LevelConfig struct {
+	Key    string `json:"level"`
+	Name   string `json:"name"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Mines  int    `json:"mines"`
+}
+
+var Levels = map[string]LevelConfig{
+	"easy":    {Key: "easy", Name: "轻松", Width: 9, Height: 9, Mines: 10},
+	"classic": {Key: "classic", Name: "经典", Width: 12, Height: 12, Mines: 26},
+	"expert":  {Key: "expert", Name: "挑战", Width: 16, Height: 16, Mines: 50},
+	"hell":    {Key: "hell", Name: "地狱", Width: 30, Height: 16, Mines: 99},
+}
+
+type Cell struct {
+	Mine  bool
+	Open  bool
+	Flag  bool
+	Count int
+}
+
+type PublicCell struct {
+	Open  bool  `json:"open"`
+	Flag  bool  `json:"flag"`
+	Count *int  `json:"count,omitempty"`
+	Mine  *bool `json:"mine,omitempty"`
+}
+
+type Game struct {
+	Level     string
+	Name      string
+	Width     int
+	Height    int
+	Mines     int
+	Round     int
+	Status    string // ready, playing, won, lost
+	StartedAt *int64
+	EndedAt   *int64
+	Exploded  *int
+	Cells     []Cell
+}
+
+type PublicGameView struct {
+	Level     string       `json:"level"`
+	Name      string       `json:"name"`
+	Width     int          `json:"width"`
+	Height    int          `json:"height"`
+	Mines     int          `json:"mines"`
+	Round     int          `json:"round"`
+	Status    string       `json:"status"`
+	StartedAt *int64       `json:"startedAt"`
+	EndedAt   *int64       `json:"endedAt"`
+	Exploded  *int         `json:"exploded,omitempty"`
+	Opened    int          `json:"opened"`
+	Flags     int          `json:"flags"`
+	Cells     []PublicCell `json:"cells"`
+}
+
+type ActResult struct {
+	Opened int
+	Text   string
+	Sound  string
+}
+
+func CreateGame(level string, round int) (*Game, error) {
+	if level == "" {
+		level = "classic"
+	}
+	cfg, ok := Levels[level]
+	if !ok {
+		return nil, errors.New("请选择有效的难度")
+	}
+	if round < 1 {
+		round = 1
+	}
+	return &Game{
+		Level:  cfg.Key,
+		Name:   cfg.Name,
+		Width:  cfg.Width,
+		Height: cfg.Height,
+		Mines:  cfg.Mines,
+		Round:  round,
+		Status: "ready",
+		Cells:  make([]Cell, cfg.Width*cfg.Height),
+	}, nil
+}
+
+func Neighbors(index, width, height int) []int {
+	x := index % width
+	y := index / width
+	list := make([]int, 0, 8)
+	for dy := -1; dy <= 1; dy++ {
+		for dx := -1; dx <= 1; dx++ {
+			if (dx != 0 || dy != 0) && x+dx >= 0 && x+dx < width && y+dy >= 0 && y+dy < height {
+				list = append(list, (y+dy)*width+(x+dx))
+			}
+		}
+	}
+	return list
+}
+
+func (g *Game) plant(first int) {
+	excluded := make(map[int]struct{}, 9)
+	excluded[first] = struct{}{}
+	for _, n := range Neighbors(first, g.Width, g.Height) {
+		excluded[n] = struct{}{}
+	}
+	candidates := make([]int, 0, len(g.Cells)-len(excluded))
+	for i := range g.Cells {
+		if _, skip := excluded[i]; !skip {
+			candidates = append(candidates, i)
+		}
+	}
+	for i := 0; i < g.Mines && i < len(candidates); i++ {
+		j := i + cryptoRandInt(len(candidates)-i)
+		candidates[i], candidates[j] = candidates[j], candidates[i]
+		g.Cells[candidates[i]].Mine = true
+	}
+	for i := range g.Cells {
+		cnt := 0
+		for _, n := range Neighbors(i, g.Width, g.Height) {
+			if g.Cells[n].Mine {
+				cnt++
+			}
+		}
+		g.Cells[i].Count = cnt
+	}
+	now := time.Now().UnixMilli()
+	g.Status = "playing"
+	g.StartedAt = &now
+}
+
+func (g *Game) Act(actionType string, index int) (*ActResult, error) {
+	if index < 0 || index >= len(g.Cells) {
+		return nil, errors.New("无效的棋格")
+	}
+	if actionType != "reveal" && actionType != "flag" && actionType != "chord" {
+		return nil, errors.New("无效的操作")
+	}
+	if g.Status == "won" || g.Status == "lost" {
+		return nil, nil
+	}
+
+	cell := &g.Cells[index]
+	if actionType == "flag" {
+		if cell.Open {
+			return nil, nil
+		}
+		flagCount := 0
+		for _, c := range g.Cells {
+			if c.Flag {
+				flagCount++
+			}
+		}
+		if !cell.Flag && flagCount >= g.Mines {
+			return nil, errors.New("标记数量已达到雷数")
+		}
+		cell.Flag = !cell.Flag
+		if cell.Flag {
+			return &ActResult{Opened: 0, Text: "插了一面旗", Sound: "flag"}, nil
+		}
+		return &ActResult{Opened: 0, Text: "收回了一面旗", Sound: "unflag"}, nil
+	}
+
+	var queue []int
+	if actionType == "chord" {
+		if !cell.Open || cell.Count == 0 {
+			return nil, nil
+		}
+		adj := Neighbors(index, g.Width, g.Height)
+		flags := 0
+		for _, i := range adj {
+			if g.Cells[i].Flag {
+				flags++
+			}
+		}
+		if flags != cell.Count {
+			return nil, nil
+		}
+		for _, i := range adj {
+			if !g.Cells[i].Flag && !g.Cells[i].Open {
+				queue = append(queue, i)
+			}
+		}
+	} else {
+		if cell.Flag || cell.Open {
+			return nil, nil
+		}
+		if g.Status == "ready" {
+			g.plant(index)
+		}
+		queue = []int{index}
+	}
+
+	opened := 0
+	visited := make(map[int]struct{}, len(queue))
+	for len(queue) > 0 {
+		i := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if _, seen := visited[i]; seen {
+			continue
+		}
+		c := &g.Cells[i]
+		if c.Open || c.Flag {
+			continue
+		}
+		visited[i] = struct{}{}
+		c.Open = true
+		if c.Mine {
+			now := time.Now().UnixMilli()
+			exp := i
+			g.Status = "lost"
+			g.Exploded = &exp
+			g.EndedAt = &now
+			break
+		}
+		opened++
+		if c.Count == 0 {
+			queue = append(queue, Neighbors(i, g.Width, g.Height)...)
+		}
+	}
+
+	if g.Status != "lost" {
+		totalOpenSafe := 0
+		for _, c := range g.Cells {
+			if c.Open && !c.Mine {
+				totalOpenSafe++
+			}
+		}
+		if totalOpenSafe == len(g.Cells)-g.Mines {
+			now := time.Now().UnixMilli()
+			g.Status = "won"
+			g.EndedAt = &now
+		}
+	}
+
+	if opened == 0 && g.Status != "lost" {
+		return nil, nil
+	}
+
+	res := &ActResult{Opened: opened}
+	if g.Status == "lost" {
+		res.Text = "触到了地雷，本局结束"
+	} else {
+		res.Text = fmt.Sprintf("挖开了 %d 格", opened)
+		if g.Status != "won" {
+			if opened > 1 {
+				res.Sound = "sweep"
+			} else {
+				res.Sound = "dig"
+			}
+		}
+	}
+	return res, nil
+}
+
+func (g *Game) Public() PublicGameView {
+	ended := g.Status == "won" || g.Status == "lost"
+	opened := 0
+	flags := 0
+	cells := make([]PublicCell, len(g.Cells))
+	for i, c := range g.Cells {
+		if c.Open && !c.Mine {
+			opened++
+		}
+		if c.Flag {
+			flags++
+		}
+		pc := PublicCell{Open: c.Open, Flag: c.Flag}
+		if c.Open || ended {
+			cnt := c.Count
+			mine := c.Mine
+			pc.Count = &cnt
+			pc.Mine = &mine
+		}
+		cells[i] = pc
+	}
+	return PublicGameView{
+		Level:     g.Level,
+		Name:      g.Name,
+		Width:     g.Width,
+		Height:    g.Height,
+		Mines:     g.Mines,
+		Round:     g.Round,
+		Status:    g.Status,
+		StartedAt: g.StartedAt,
+		EndedAt:   g.EndedAt,
+		Exploded:  g.Exploded,
+		Opened:    opened,
+		Flags:     flags,
+		Cells:     cells,
+	}
+}

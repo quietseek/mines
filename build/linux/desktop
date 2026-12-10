@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=扫雷联机
+Comment=多人实时合作扫雷桌面客户端
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/mines %u
+Terminal=false
+Type=Application
+Icon=mines
+Categories=Utility;
+StartupWMClass=mines
+
+ 

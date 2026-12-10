@@ -1,0 +1,10 @@
+bin
+data
+.git
+.env
+frontend/node_modules
+frontend/dist
+build
+main.go
+Taskfile.yml
+README.md
