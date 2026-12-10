@@ -196,10 +196,13 @@ func installWindows(setup string) error {
 	if err != nil {
 		return err
 	}
+	installDir := filepath.Dir(exe)
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	// NSIS 约定：/D= 必须是最后一个参数且不加引号
+	nsisArgs := "/S /D=" + installDir
 	script := fmt.Sprintf(
-		"Wait-Process -Id %d -Timeout 30 -ErrorAction SilentlyContinue; try { Start-Process -FilePath %s -ArgumentList '/S' -WindowStyle Hidden -Wait } finally { if (Test-Path -LiteralPath %s) { Start-Process -FilePath %s } }",
-		os.Getpid(), q(setup), q(exe), q(exe),
+		"Wait-Process -Id %d -Timeout 30 -ErrorAction SilentlyContinue; try { Start-Process -FilePath %s -ArgumentList %s -WindowStyle Hidden -Wait } finally { if (Test-Path -LiteralPath %s) { Start-Process -FilePath %s } }",
+		os.Getpid(), q(setup), q(nsisArgs), q(exe), q(exe),
 	)
 	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script)
 	hideConsole(cmd)

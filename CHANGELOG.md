@@ -2,6 +2,31 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v2.0.3
+
+<!-- 亮点：优化桌面端全宽底栏布局与移动端动态栏高度，简化 Windows 默认安装目录 -->
+
+### 修复问题
+
+- 修复移动端底部动态栏纵向被压缩偏窄、右侧缩放百分比对齐偏移的问题。
+
+### 优化改进
+
+- **桌面端全宽底部栏**：底栏改为与顶栏一致的全宽贴底样式，并将操作按钮组（挖开/标旗、旗色、重开、语音、音量、成员、缩放）置于左侧，右侧展示实时动态、成员与回合信息；同时屏蔽棋盘间隙的浏览器右键菜单，左键点击已标旗格时避免无效请求。
+- **简化 Windows 安装目录**：默认安装路径由 `Program Files\Mines\扫雷联机` 简化为 `Program Files\Mines`（不再追加中文目录名），且应用内自动更新会自动沿用当前实际安装目录静默覆盖升级。
+
+### 下载地址
+
+| 平台 | 安装包 / 镜像 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [Mines-2.0.3-mac-universal.dmg](https://github.com/quietseek/mines/releases/download/v2.0.3/Mines-2.0.3-mac-universal.dmg) |
+| Windows 10 / 11（安装版） | [Mines-2.0.3-win-x64-setup.exe](https://github.com/quietseek/mines/releases/download/v2.0.3/Mines-2.0.3-win-x64-setup.exe) |
+| Windows 10 / 11（便携版） | [Mines-2.0.3-win-x64-portable.exe](https://github.com/quietseek/mines/releases/download/v2.0.3/Mines-2.0.3-win-x64-portable.exe) |
+| Linux（Debian / Ubuntu） | [Mines-2.0.3-linux-amd64.deb](https://github.com/quietseek/mines/releases/download/v2.0.3/Mines-2.0.3-linux-amd64.deb) |
+| Docker 服务端（`amd64` / `arm64`） | `ghcr.io/quietseek/mines:2.0.3` |
+
+> Windows 需要 WebView2 运行时（系统通常已自带，安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）。
+
 ## v2.0.2
 
 <!-- 亮点：房间内支持自定义且互不相同的个人旗子颜色，桌面端底栏合并与棋盘自适应占满短边 -->

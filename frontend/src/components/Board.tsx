@@ -279,6 +279,7 @@ export const Board: React.FC<BoardProps> = ({
       if ((cell.count ?? 0) > 0) onAction('chord', idx);
       return;
     }
+    if (mode === 'reveal' && cell.flag) return;
     onAction(mode === 'flag' ? 'flag' : 'reveal', idx);
   };
 
@@ -360,7 +361,7 @@ export const Board: React.FC<BoardProps> = ({
             ))}
           </div>
 
-          <div className="board-well">
+          <div className="board-well" onContextMenu={(e) => e.preventDefault()}>
             <div
               ref={gridRef}
               className="board-grid"

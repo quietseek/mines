@@ -289,95 +289,15 @@ export const RoomPage: React.FC<RoomPageProps> = ({
             onAction={onAction}
           />
 
-          {/* Unified Bottom Bar: Single merged bar on desktop, stacked ticker + dock on mobile */}
+          {/* Unified Bottom Bar: Full-width on desktop (controls left, feed right); stacked on mobile (feed top, controls bottom) */}
           <div className="room-bottom-bar">
-            <div className="bottom-bar-feed">
-              <button
-                type="button"
-                className="ticker-event-btn"
-                onClick={() => setRoomModalTab('events')}
-                title="查看全部动态"
-              >
-                <span className="ticker-life mono">
-                  <Heart
-                    size={11}
-                    style={{ color: game.status === 'lost' ? 'var(--text-muted)' : 'var(--danger)' }}
-                    fill={game.status === 'lost' ? 'none' : 'currentColor'}
-                  />
-                  {game.status === 'lost' ? '0/1' : '1/1'}
-                </span>
-                {latestEvent ? (
-                  <>
-                    <span className="event-time mono">{formatEventTime(latestEvent.at)}</span>
-                    <span className="ticker-text">{latestEvent.text}</span>
-                  </>
-                ) : (
-                  <span className="ticker-text">{game.name} · #{game.round}</span>
-                )}
-              </button>
-
-              <div className="ticker-right">
-                <div className="ticker-members desktop-wide-only">
-                  {room.members.slice(0, 3).map((m) => {
-                    const vp = voiceByUserId.get(m.id);
-                    const speaking = vp ? voice.speakingIds.has(vp.id) : false;
-                    const mColor = normalizeFlagColor(m.flagColor);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        className={`ticker-member-chip${speaking ? ' speaking' : ''}`}
-                        onClick={() => setRoomModalTab('members')}
-                        title={`${m.username} · 旗色 ${flagColorName(mColor)} · 本局挖开 ${m.score} 格`}
-                      >
-                        <span className={`dot ${m.online ? 'online' : 'offline'}`} />
-                        <span className="member-flag-icon" data-flag-color={mColor} aria-hidden="true">
-                          <FlagIcon size={11} />
-                        </span>
-                        <span>{m.username}</span>
-                        <span className="mono ticker-member-score">{m.score}</span>
-                      </button>
-                    );
-                  })}
-                  {room.members.length > 3 && (
-                    <button
-                      type="button"
-                      className="ticker-member-chip mono"
-                      onClick={() => setRoomModalTab('members')}
-                    >
-                      +{room.members.length - 3}
-                    </button>
-                  )}
-                </div>
-                {zoom !== 1 && (
-                  <button
-                    type="button"
-                    className="zoom-reset mono mobile-only"
-                    onClick={() => setZoom(1)}
-                    title="还原自适应占满"
-                  >
-                    {Math.round(zoom * 100)}%
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="ticker-meta-btn mono desktop-only"
-                  onClick={() => setRoomModalTab('members')}
-                  title="查看成员"
-                >
-                  {game.name} · #{game.round}
-                </button>
-              </div>
-            </div>
-
-            <span className="bottom-bar-divider desktop-only" aria-hidden="true" />
-
             <div className="bottom-bar-controls">
               <div className="mode-pill" role="group" aria-label="点击模式">
                 <button
                   type="button"
                   className={mode === 'reveal' ? 'active' : ''}
                   onClick={() => setMode('reveal')}
+                  title="左键挖开（右键仍可直接标旗）"
                 >
                   <Pickaxe size={14} /> 挖开
                 </button>
@@ -386,6 +306,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                   className={mode === 'flag' ? 'active flag-active' : 'flag-mode-btn'}
                   data-flag-color={myFlagColor}
                   onClick={() => setMode('flag')}
+                  title="点击或右键标旗"
                 >
                   <FlagIcon size={14} /> 标旗
                 </button>
@@ -397,7 +318,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                 data-flag-color={myFlagColor}
                 disabled={disabled}
                 onClick={() => setFlagColorModalOpen(true)}
-                title={`旗子颜色：${flagColorName(myFlagColor)}（点击更换）`}
+                title={`旗子颜色：${flagColorName(myFlagColor)}（右键标旗 · 点击更换）`}
                 aria-label={`旗子颜色：${flagColorName(myFlagColor)}`}
               >
                 <span className="dock-flag-swatch" aria-hidden="true">
@@ -496,6 +417,87 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                   aria-label="放大棋盘"
                 >
                   <Plus size={13} />
+                </button>
+              </div>
+            </div>
+
+            <span className="bottom-bar-divider desktop-only" aria-hidden="true" />
+
+            <div className="bottom-bar-feed">
+              <button
+                type="button"
+                className="ticker-event-btn"
+                onClick={() => setRoomModalTab('events')}
+                title="查看全部动态"
+              >
+                <span className="ticker-life mono">
+                  <Heart
+                    size={11}
+                    style={{ color: game.status === 'lost' ? 'var(--text-muted)' : 'var(--danger)' }}
+                    fill={game.status === 'lost' ? 'none' : 'currentColor'}
+                  />
+                  {game.status === 'lost' ? '0/1' : '1/1'}
+                </span>
+                {latestEvent ? (
+                  <>
+                    <span className="event-time mono">{formatEventTime(latestEvent.at)}</span>
+                    <span className="ticker-text">{latestEvent.text}</span>
+                  </>
+                ) : (
+                  <span className="ticker-text">{game.name} · #{game.round}</span>
+                )}
+              </button>
+
+              <div className="ticker-right">
+                <div className="ticker-members desktop-wide-only">
+                  {room.members.slice(0, 3).map((m) => {
+                    const vp = voiceByUserId.get(m.id);
+                    const speaking = vp ? voice.speakingIds.has(vp.id) : false;
+                    const mColor = normalizeFlagColor(m.flagColor);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`ticker-member-chip${speaking ? ' speaking' : ''}`}
+                        onClick={() => setRoomModalTab('members')}
+                        title={`${m.username} · 旗色 ${flagColorName(mColor)} · 本局挖开 ${m.score} 格`}
+                      >
+                        <span className={`dot ${m.online ? 'online' : 'offline'}`} />
+                        <span className="member-flag-icon" data-flag-color={mColor} aria-hidden="true">
+                          <FlagIcon size={11} />
+                        </span>
+                        <span>{m.username}</span>
+                        <span className="mono ticker-member-score">{m.score}</span>
+                      </button>
+                    );
+                  })}
+                  {room.members.length > 3 && (
+                    <button
+                      type="button"
+                      className="ticker-member-chip mono"
+                      onClick={() => setRoomModalTab('members')}
+                    >
+                      +{room.members.length - 3}
+                    </button>
+                  )}
+                </div>
+                {zoom !== 1 && (
+                  <button
+                    type="button"
+                    className="zoom-reset mono mobile-only"
+                    onClick={() => setZoom(1)}
+                    title="还原自适应占满"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="ticker-meta-btn mono desktop-only"
+                  onClick={() => setRoomModalTab('members')}
+                  title="查看成员"
+                >
+                  {game.name} · #{game.round}
                 </button>
               </div>
             </div>
