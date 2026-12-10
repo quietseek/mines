@@ -2,7 +2,7 @@ services:
   minesweeper:
     image: ${MINES_IMAGE:-ghcr.io/quietseek/mines:latest}
     ports:
-      - "${PORT:-3000}:3000"
+      - "${PORT:-3654}:3654"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请先在 .env 中设置 ADMIN_PASSWORD，至少 8 位}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}

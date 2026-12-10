@@ -8,6 +8,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as application$0 from "../../../github.com/wailsapp/wails/v3/pkg/application/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as update$0 from "../update/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -17,8 +20,16 @@ export function CheckServerHealth(serverURL: string): $CancellablePromise<$model
     return $Call.ByID(4005680386, serverURL);
 }
 
+export function CheckUpdate(manual: boolean): $CancellablePromise<update$0.Check> {
+    return $Call.ByID(2016169902, manual);
+}
+
 export function CloseWindow(): $CancellablePromise<void> {
     return $Call.ByID(2197794563);
+}
+
+export function GetAppInfo(): $CancellablePromise<$models.AppInfo> {
+    return $Call.ByID(3337866242);
 }
 
 export function GetConfig(): $CancellablePromise<$models.DesktopConfig> {
@@ -29,6 +40,13 @@ export function GetLocalServerStatus(): $CancellablePromise<$models.LocalServerS
     return $Call.ByID(423007979);
 }
 
+/**
+ * InstallUpdate 下载并安装最新版本，成功后退出并重新启动应用
+ */
+export function InstallUpdate(): $CancellablePromise<$models.InstallResult> {
+    return $Call.ByID(25873401);
+}
+
 export function IsDesktop(): $CancellablePromise<boolean> {
     return $Call.ByID(1273285515);
 }
@@ -37,12 +55,27 @@ export function MinimizeWindow(): $CancellablePromise<void> {
     return $Call.ByID(186179117);
 }
 
+export function OpenExternalURL(rawURL: string): $CancellablePromise<void> {
+    return $Call.ByID(2056085519, rawURL);
+}
+
+/**
+ * RelaunchIfRequested 在 PostShutdown 阶段调用：macOS/Linux 安装完成后重新启动新版本
+ */
+export function RelaunchIfRequested(): $CancellablePromise<void> {
+    return $Call.ByID(1481971464);
+}
+
 export function SaveConfig(cfg: $models.DesktopConfig): $CancellablePromise<void> {
     return $Call.ByID(1073254718, cfg);
 }
 
 export function SaveServerToken(serverURL: string, token: string): $CancellablePromise<void> {
     return $Call.ByID(3277904376, serverURL, token);
+}
+
+export function SetApp(app: application$0.App | null): $CancellablePromise<void> {
+    return $Call.ByID(542141438, app);
 }
 
 export function SetWindow(w: application$0.WebviewWindow | null): $CancellablePromise<void> {

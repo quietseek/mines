@@ -1,4 +1,12 @@
-import type { DesktopConfig, LocalServerStatus, ServerHealth } from './types';
+import type {
+  AppInfo,
+  DesktopConfig,
+  InstallUpdateResult,
+  LocalServerStatus,
+  ServerHealth,
+  UpdateCheck,
+  UpdateProgress,
+} from './types';
 
 const CONFIG_STORAGE_KEY = 'mines.client.config.v2';
 
@@ -40,7 +48,7 @@ export function normalizeServerUrl(raw: string): string {
 function defaultWebConfig(): DesktopConfig {
   const buildDefault = (import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined)?.trim() || '';
   const origin = typeof window !== 'undefined' && !isWailsDesktop() ? window.location.origin : '';
-  const initialUrl = normalizeServerUrl(buildDefault || origin || 'http://127.0.0.1:3000');
+  const initialUrl = normalizeServerUrl(buildDefault || origin || 'http://127.0.0.1:3654');
   return {
     servers: [{ name: origin ? '当前服务' : '默认服务', url: initialUrl }],
     activeUrl: initialUrl,
@@ -55,7 +63,7 @@ export async function loadClientConfig(): Promise<DesktopConfig> {
       const svc = await getDesktopService();
       const cfg = (await svc.GetConfig()) as unknown as DesktopConfig;
       const buildDefault = (import.meta.env.VITE_DEFAULT_SERVER_URL as string | undefined)?.trim();
-      if (buildDefault && cfg.servers.length === 1 && cfg.servers[0].url === 'http://127.0.0.1:3000' && cfg.activeUrl === 'http://127.0.0.1:3000') {
+      if (buildDefault && cfg.servers.length === 1 && cfg.servers[0].url === 'http://127.0.0.1:3654' && cfg.activeUrl === 'http://127.0.0.1:3654') {
         const norm = normalizeServerUrl(buildDefault);
         cfg.servers = [{ name: '默认服务', url: norm }];
         cfg.activeUrl = norm;
@@ -225,6 +233,74 @@ export async function stopLocalServer(): Promise<LocalServerStatus | null> {
   } catch {
     return null;
   }
+}
+
+export async function getAppInfo(): Promise<AppInfo | null> {
+  if (!isWailsDesktop()) return null;
+  try {
+    const svc = await getDesktopService();
+    return (await svc.GetAppInfo()) as unknown as AppInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkUpdate(manual = true): Promise<UpdateCheck> {
+  if (!isWailsDesktop()) {
+    return { ok: false, hasUpdate: false, installable: false, error: '仅桌面端支持应用内检查更新' };
+  }
+  try {
+    const svc = await getDesktopService();
+    return (await svc.CheckUpdate(manual)) as unknown as UpdateCheck;
+  } catch {
+    return { ok: false, hasUpdate: false, installable: false, error: '检查更新失败，请稍后重试' };
+  }
+}
+
+export async function installUpdate(): Promise<InstallUpdateResult> {
+  if (!isWailsDesktop()) {
+    return { ok: false, error: '仅桌面端支持自动更新' };
+  }
+  try {
+    const svc = await getDesktopService();
+    return (await svc.InstallUpdate()) as unknown as InstallUpdateResult;
+  } catch {
+    return { ok: false, error: '启动更新失败，请前往下载页手动安装' };
+  }
+}
+
+export function onUpdateProgress(cb: (progress: UpdateProgress) => void): () => void {
+  if (!isWailsDesktop()) return () => {};
+  let disposed = false;
+  let off: (() => void) | undefined;
+  void import('@wailsio/runtime')
+    .then(({ Events }) => {
+      if (disposed) return;
+      off = Events.On('update:progress', (ev: { data?: UpdateProgress }) => {
+        if (ev?.data) cb(ev.data);
+      });
+    })
+    .catch(() => {
+      // ignore
+    });
+  return () => {
+    disposed = true;
+    off?.();
+  };
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!url) return;
+  if (isWailsDesktop()) {
+    try {
+      const svc = await getDesktopService();
+      await svc.OpenExternalURL(url);
+      return;
+    } catch {
+      // fallback to window.open
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 export async function copyText(text: string): Promise<boolean> {

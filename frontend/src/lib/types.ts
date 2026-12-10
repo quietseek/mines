@@ -172,3 +172,36 @@ export interface LocalServerStatus {
   adminPassword: string;
   error?: string;
 }
+
+export interface AppInfo {
+  version: string;
+  goVersion: string;
+  platform: string;
+  homepage: string;
+}
+
+export interface UpdateCheck {
+  ok: boolean;
+  current?: string;
+  latest?: string;
+  hasUpdate: boolean;
+  url?: string;
+  error?: string;
+  installable: boolean;
+}
+
+export interface UpdateProgress {
+  phase: 'download' | 'install';
+  received: number;
+  total: number;
+}
+
+export interface InstallUpdateResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface UpdateState {
+  checking: boolean;
+  result?: UpdateCheck;
+}

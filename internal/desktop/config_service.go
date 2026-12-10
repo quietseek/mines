@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"mines/internal/server"
+	"mines/internal/update"
 )
 
 type ServerProfile struct {
@@ -57,11 +59,16 @@ type LocalServerStatus struct {
 }
 
 type ConfigService struct {
-	mu         sync.Mutex
-	dataDir    string
-	configPath string
-	window     *application.WebviewWindow
-	assetsFS   fs.FS
+	mu            sync.Mutex
+	version       string
+	dataDir       string
+	configPath    string
+	app           *application.App
+	window        *application.WebviewWindow
+	assetsFS      fs.FS
+	updateChecker *update.Checker
+	updating      atomic.Bool
+	relaunch      atomic.Bool
 
 	localMu      sync.Mutex
 	localApp     *server.App
@@ -72,17 +79,25 @@ type ConfigService struct {
 	localErr     string
 }
 
-func NewConfigService(staticFS fs.FS) *ConfigService {
+func NewConfigService(staticFS fs.FS, version string) *ConfigService {
 	dir, err := os.UserConfigDir()
 	if err != nil || dir == "" {
 		dir = "."
 	}
 	dataDir := filepath.Join(dir, "mines-together")
 	return &ConfigService{
-		dataDir:    dataDir,
-		configPath: filepath.Join(dataDir, "config.json"),
-		assetsFS:   staticFS,
+		version:       version,
+		dataDir:       dataDir,
+		configPath:    filepath.Join(dataDir, "config.json"),
+		assetsFS:      staticFS,
+		updateChecker: update.NewChecker(filepath.Join(dataDir, "update-cache.json")),
 	}
+}
+
+func (s *ConfigService) SetApp(app *application.App) {
+	s.mu.Lock()
+	s.app = app
+	s.mu.Unlock()
 }
 
 func (s *ConfigService) SetWindow(w *application.WebviewWindow) {
@@ -91,21 +106,24 @@ func (s *ConfigService) SetWindow(w *application.WebviewWindow) {
 	s.mu.Unlock()
 }
 
+const defaultLocalPort = 3654
+
 func (s *ConfigService) defaultConfig() DesktopConfig {
 	pwd, err := server.RandomCode(12)
 	if err != nil || len(pwd) < 8 {
 		pwd = "MinesLocal2026"
 	}
+	localURL := fmt.Sprintf("http://127.0.0.1:%d", defaultLocalPort)
 	return DesktopConfig{
 		Servers: []ServerProfile{
-			{Name: "内置本地服务", URL: "http://127.0.0.1:3000"},
+			{Name: "内置本地服务", URL: localURL},
 		},
-		ActiveURL: "http://127.0.0.1:3000",
+		ActiveURL: localURL,
 		Tokens:    map[string]string{},
 		Theme:     "dark",
 		Local: LocalServerConfig{
 			AutoStart:     true,
-			Port:          3000,
+			Port:          defaultLocalPort,
 			LanAccess:     false,
 			AdminPassword: pwd,
 		},
@@ -128,7 +146,7 @@ func (s *ConfigService) readConfigLocked() DesktopConfig {
 		cfg.Tokens = map[string]string{}
 	}
 	if cfg.Local.Port < 1024 || cfg.Local.Port > 65535 {
-		cfg.Local.Port = 3000
+		cfg.Local.Port = defaultLocalPort
 		changed = true
 	}
 	if !server.ValidPassword(cfg.Local.AdminPassword) {
@@ -254,7 +272,7 @@ func discoverLanURLs(port int) []string {
 func (s *ConfigService) localStatusLocked(adminPwd string) LocalServerStatus {
 	port := s.localPort
 	if port == 0 {
-		port = 3000
+		port = defaultLocalPort
 	}
 	st := LocalServerStatus{
 		Running:       s.localRunning,
@@ -291,7 +309,7 @@ func (s *ConfigService) GetLocalServerStatus() LocalServerStatus {
 
 func (s *ConfigService) StartLocalServer(port int, lanAccess bool) LocalServerStatus {
 	if port < 1024 || port > 65535 {
-		port = 3000
+		port = defaultLocalPort
 	}
 
 	s.mu.Lock()

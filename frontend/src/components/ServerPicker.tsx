@@ -77,7 +77,7 @@ export const ServerPicker: React.FC<ServerPickerProps> = ({
 
   const handleStartOrToggleLocal = async (lanAccess: boolean) => {
     setLocalBusy(true);
-    const targetPort = localStatus?.port || 3000;
+    const targetPort = localStatus?.port || 3654;
     const st = await startLocalServer(targetPort, lanAccess);
     setLocalBusy(false);
     if (!st) return;

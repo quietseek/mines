@@ -7,7 +7,9 @@ export {
 };
 
 export type {
+    AppInfo,
     DesktopConfig,
+    InstallResult,
     LocalServerConfig,
     LocalServerStatus,
     ServerHealth,

@@ -2,6 +2,32 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v2.0.1
+
+<!-- 亮点：新增桌面端应用内自动更新，默认服务端口调整为 3654 -->
+
+### 新增功能
+
+- **桌面端应用内自动更新**：
+  - 启动时静默检查 GitHub Releases 最新版本（6 小时本地缓存，支持顶栏红点提醒与手动刷新）。
+  - 支持在「关于与更新」弹窗内实时显示下载进度，一键下载并自动安装重启（Windows NSIS 静默更新、macOS `.dmg` 无感替换 `.app`、Linux `pkexec dpkg -i` 升级）；便携版与开发构建自动引导前往下载页。
+
+### 优化改进
+
+- 将服务端、桌面端内置本地服务、Docker 镜像、Docker Compose 与前端默认连接端口由 `3000` 统一调整为 `3654`，减少与本机常见端口的冲突。
+
+### 下载地址
+
+| 平台 | 安装包 / 镜像 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [Mines-2.0.1-mac-universal.dmg](https://github.com/quietseek/mines/releases/download/v2.0.1/Mines-2.0.1-mac-universal.dmg) |
+| Windows 10 / 11（安装版） | [Mines-2.0.1-win-x64-setup.exe](https://github.com/quietseek/mines/releases/download/v2.0.1/Mines-2.0.1-win-x64-setup.exe) |
+| Windows 10 / 11（便携版） | [Mines-2.0.1-win-x64-portable.exe](https://github.com/quietseek/mines/releases/download/v2.0.1/Mines-2.0.1-win-x64-portable.exe) |
+| Linux（Debian / Ubuntu） | [Mines-2.0.1-linux-amd64.deb](https://github.com/quietseek/mines/releases/download/v2.0.1/Mines-2.0.1-linux-amd64.deb) |
+| Docker 服务端（`amd64` / `arm64`） | `ghcr.io/quietseek/mines:2.0.1` |
+
+> Windows 需要 WebView2 运行时（系统通常已自带，安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）。
+
 ## v2.0.0
 
 <!-- 亮点：基于 Go + Wails3 + React + TypeScript 全面重构，支持三平台桌面端内置本地服、移动端 PWA 与 Docker 多架构部署 -->

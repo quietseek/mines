@@ -81,7 +81,7 @@ ghcr.io/quietseek/mines:latest
 docker run -d \
   --name minesweeper \
   --restart unless-stopped \
-  -p 3000:3000 \
+  -p 3654:3654 \
   -e ADMIN_PASSWORD="你的管理员密码" \
   -v mines-data:/app/data \
   ghcr.io/quietseek/mines:latest
@@ -99,7 +99,7 @@ services:
     restart: unless-stopped
     init: true
     ports:
-      - "3000:3000"
+      - "3654:3654"
     environment:
       ADMIN_PASSWORD: "你的管理员密码" # 首次启动必填（8-128位）
       COOKIE_SECURE: "false"          # HTTPS 反代部署时改为 true
@@ -125,8 +125,8 @@ docker compose pull && docker compose up -d
 如使用本仓库自带的 [compose.yaml](compose.yaml)，先执行 `cp .env.example .env` 填写 `ADMIN_PASSWORD` 后运行上述命令即可。
 
 启动后访问：
-- 网页 / 移动端入口：`http://localhost:3000`
-- 管理后台：`http://localhost:3000/admin`（账号 `admin`，初始密码为配置的 `ADMIN_PASSWORD`）
+- 网页 / 移动端入口：`http://localhost:3654`
+- 管理后台：`http://localhost:3654/admin`（账号 `admin`，初始密码为配置的 `ADMIN_PASSWORD`）
 
 > [!IMPORTANT]
 > - `ADMIN_PASSWORD` 仅在首次初始化 `admin` 账号时生效，后续重启不会覆盖数据库中的密码；修改密码请在管理后台操作。
@@ -138,7 +138,7 @@ docker compose pull && docker compose up -d
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `MINES_IMAGE` | `ghcr.io/quietseek/mines:latest` | 容器镜像地址 |
-| `PORT` | `3000` | 宿主机映射端口（容器内固定监听 `3000`） |
+| `PORT` | `3654` | 宿主机映射端口（容器内固定监听 `3654`） |
 | `ADMIN_PASSWORD` | *首次必填* | 初始化 `admin` 管理员密码（8–128 位） |
 | `COOKIE_SECURE` | `false` | HTTPS 反向代理部署时设为 `true` |
 | `PUBLIC_ORIGIN` | 空 | 规范外部来源，例如 `https://mines.example.com`（不带末尾斜杠） |

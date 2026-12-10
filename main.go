@@ -13,13 +13,12 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-const Version = "2.0.0"
+const Version = "2.0.1"
 
 func main() {
 	webFS, _ := fs.Sub(assets, "frontend/dist")
-	cfgService := desktop.NewConfigService(webFS)
+	cfgService := desktop.NewConfigService(webFS, Version)
 	cfgService.StartLocalIfAuto()
-	defer cfgService.ShutdownLocal()
 
 	app := application.New(application.Options{
 		Name:        "扫雷联机",
@@ -33,7 +32,10 @@ func main() {
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
+		OnShutdown:   cfgService.ShutdownLocal,
+		PostShutdown: cfgService.RelaunchIfRequested,
 	})
+	cfgService.SetApp(app)
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:            "扫雷联机",

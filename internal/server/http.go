@@ -202,7 +202,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
-			"version": "2.0.0",
+			"version": "2.0.1",
 			"site":    a.store.PublicSettings().SiteName,
 		})
 	})

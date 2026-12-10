@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LogOut, Moon, Shield, Sun, Trophy, UserPlus } from 'lucide-react';
+import { ArrowDownToLine, LogOut, Moon, Shield, Sun, Trophy, UserPlus } from 'lucide-react';
 import { ApiClient } from './lib/api';
 import { GameSocket } from './lib/ws';
 import { gameSound, type SoundKind } from './lib/sound';
 import { RoomVoiceManager, type VoiceViewState } from './lib/voice';
 import {
+  checkUpdate as checkDesktopUpdate,
   isWailsDesktop,
   loadClientConfig,
   saveClientConfig,
@@ -18,6 +19,8 @@ import type {
   LevelKey,
   PublicSettings,
   RoomSnapshot,
+  UpdateCheck,
+  UpdateState,
   User,
 } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
@@ -27,6 +30,7 @@ import { AdminPage } from './pages/AdminPage';
 import { InviteModal } from './components/InviteModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { ServerPicker } from './components/ServerPicker';
+import { UpdateModal } from './components/UpdateModal';
 import { WindowControls } from './components/WindowControls';
 
 const PENDING_KEY = 'mines.pending.invite';
@@ -84,8 +88,8 @@ export const App: React.FC = () => {
 
   const [ready, setReady] = useState(false);
   const [config, setConfig] = useState<DesktopConfig>({
-    servers: [{ name: '默认服务', url: 'http://127.0.0.1:3000' }],
-    activeUrl: 'http://127.0.0.1:3000',
+    servers: [{ name: '默认服务', url: 'http://127.0.0.1:3654' }],
+    activeUrl: 'http://127.0.0.1:3654',
     tokens: {},
     theme: 'dark',
   });
@@ -107,6 +111,8 @@ export const App: React.FC = () => {
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [updateState, setUpdateState] = useState<UpdateState>({ checking: false });
   const [myStats, setMyStats] = useState<LeaderboardEntry | null>(null);
   const [onlineRooms, setOnlineRooms] = useState<AdminRoomRow[]>([]);
   const [soundEnabled, setSoundEnabled] = useState(gameSound.isEnabled);
@@ -133,6 +139,38 @@ export const App: React.FC = () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(''), 2600);
   }, []);
+
+  const runCheckUpdate = useCallback(async (manual = true): Promise<UpdateCheck> => {
+    setUpdateState((prev) => ({ ...prev, checking: true }));
+    let result: UpdateCheck;
+    try {
+      result = await checkDesktopUpdate(manual);
+    } catch {
+      result = { ok: false, hasUpdate: false, installable: false, error: '检查更新失败，请稍后重试' };
+    }
+    setUpdateState({ checking: false, result });
+    return result;
+  }, []);
+
+  const openUpdateModal = useCallback(() => {
+    setUpdateOpen(true);
+    if (!updateState.checking) {
+      void runCheckUpdate(true);
+    }
+  }, [runCheckUpdate, updateState.checking]);
+
+  // Auto-check updates on desktop launch (uses 6h disk cache on Go side)
+  useEffect(() => {
+    if (!desktop) return;
+    const timer = setTimeout(() => {
+      void runCheckUpdate(false).then((res) => {
+        if (res.ok && res.hasUpdate && res.latest) {
+          showToast(`发现新版本 v${res.latest}`);
+        }
+      });
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [desktop, runCheckUpdate, showToast]);
 
   // Apply theme to root element
   useEffect(() => {
@@ -444,7 +482,17 @@ export const App: React.FC = () => {
           initialLevel={room.game.level}
           onClose={() => setLeaderboardOpen(false)}
         />
-        {toast && <div className="toast" role="status">{toast}</div>}
+        {desktop && (
+        <UpdateModal
+          open={updateOpen}
+          siteName={settings.siteName}
+          update={updateState}
+          onCheck={() => void runCheckUpdate(true)}
+          onClose={() => setUpdateOpen(false)}
+        />
+      )}
+
+      {toast && <div className="toast" role="status">{toast}</div>}
       </>
     );
   }
@@ -516,6 +564,19 @@ export const App: React.FC = () => {
                 <Trophy size={17} />
               </button>
             </>
+          )}
+
+          {desktop && (
+            <button
+              type="button"
+              className={`icon-btn update-trigger${updateState.result?.ok && updateState.result.hasUpdate ? ' has-update' : ''}`}
+              onClick={openUpdateModal}
+              title={updateState.result?.ok && updateState.result.hasUpdate ? `发现新版本 v${updateState.result.latest}` : '检查更新'}
+              aria-label="检查更新"
+            >
+              <ArrowDownToLine size={17} />
+              {updateState.result?.ok && updateState.result.hasUpdate && <span className="update-dot" />}
+            </button>
           )}
 
           <button
@@ -609,6 +670,16 @@ export const App: React.FC = () => {
             onClose={() => setLeaderboardOpen(false)}
           />
         </>
+      )}
+
+      {desktop && (
+        <UpdateModal
+          open={updateOpen}
+          siteName={settings.siteName}
+          update={updateState}
+          onCheck={() => void runCheckUpdate(true)}
+          onClose={() => setUpdateOpen(false)}
+        />
       )}
 
       {toast && <div className="toast" role="status">{toast}</div>}

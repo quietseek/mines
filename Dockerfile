@@ -28,15 +28,15 @@ RUN apk add --no-cache ca-certificates tzdata \
  && mkdir -p /app/data /app/web \
  && chown -R app:app /app
 
-ENV PORT=3000 DB_PATH=/app/data/game.sqlite STATIC_DIR=/app/web
+ENV PORT=3654 DB_PATH=/app/data/game.sqlite STATIC_DIR=/app/web
 WORKDIR /app
 COPY --from=go-builder --chown=app:app /out/mines-server /app/mines-server
 COPY --from=web-builder --chown=app:app /src/frontend/dist /app/web
 
 USER app
-EXPOSE 3000
+EXPOSE 3654
 VOLUME ["/app/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+  CMD wget -qO- http://127.0.0.1:3654/api/health || exit 1
 
 CMD ["/app/mines-server"]

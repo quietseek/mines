@@ -90,7 +90,7 @@ func main() {
 	}
 	defer app.Close()
 
-	port := envOr("PORT", "3000")
+	port := envOr("PORT", "3654")
 	srv := &http.Server{
 		Addr:              "0.0.0.0:" + port,
 		Handler:           app.Handler(),
