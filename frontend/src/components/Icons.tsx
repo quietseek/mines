@@ -26,7 +26,7 @@ export const MineIcon: React.FC<IconProps> = ({ size = 16, className }) => (
   </svg>
 );
 
-/** Original warm rounded-stroke wavy outline flag icon */
+/** Original warm rounded-stroke wavy flag icon with subtle cloth tint */
 export const FlagIcon: React.FC<IconProps> = ({ size = 16, className }) => (
   <svg
     width={size}
@@ -36,6 +36,11 @@ export const FlagIcon: React.FC<IconProps> = ({ size = 16, className }) => (
     className={className}
     aria-hidden="true"
   >
+    <path
+      d="M5.5 5.2c2.2-1.2 4.3-1.2 6.5 0s4.3 1.2 6.5 0v9.4c-2.2 1.2-4.3 1.2-6.5 0s-4.3-1.2-6.5 0Z"
+      fill="currentColor"
+      fillOpacity="0.24"
+    />
     <path
       d="M5.5 20V5.2c2.2-1.2 4.3-1.2 6.5 0s4.3 1.2 6.5 0v9.4c-2.2 1.2-4.3 1.2-6.5 0s-4.3-1.2-6.5 0"
       stroke="currentColor"

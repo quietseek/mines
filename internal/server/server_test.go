@@ -259,3 +259,186 @@ func TestFullHTTPAndWebSocketFlow(t *testing.T) {
 		t.Fatalf("unexpected overview stats: %v", stats)
 	}
 }
+
+func TestRoomFlagColorsUniqueAndCustomizable(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "game.sqlite")
+	app, err := NewApp(Config{
+		DBPath:        dbPath,
+		AdminPassword: "AdminPassword123",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+
+	postJSON := func(path string, body any) (*http.Response, map[string]any) {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp, out
+	}
+
+	_, adminLogin := postJSON("/api/login", map[string]string{
+		"username": "admin",
+		"password": "AdminPassword123",
+	})
+	adminToken := adminLogin["token"].(string)
+	inviteCode := adminLogin["user"].(map[string]any)["inviteCode"].(string)
+
+	_, aliceReg := postJSON("/api/register", map[string]string{
+		"username":   "alice",
+		"password":   "AlicePassword123",
+		"inviteCode": inviteCode,
+	})
+	aliceToken := aliceReg["token"].(string)
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	connectWS := func(tok string) *websocket.Conn {
+		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		_ = c.WriteJSON(map[string]any{"id": "auth", "event": "auth", "data": map[string]string{"token": tok}})
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read: %v", err)
+			}
+			if m["ack"] == "auth" {
+				if m["ok"] != true {
+					t.Fatalf("auth failed: %v", m)
+				}
+				break
+			}
+		}
+		return c
+	}
+
+	callWS := func(c *websocket.Conn, id, event string, data any) (map[string]any, map[string]any) {
+		_ = c.WriteJSON(map[string]any{"id": id, "event": event, "data": data})
+		var lastRoom map[string]any
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read %s: %v", event, err)
+			}
+			if m["event"] == "room" {
+				lastRoom = m["data"].(map[string]any)
+			}
+			if m["ack"] == id {
+				return m, lastRoom
+			}
+		}
+	}
+
+	memberColors := func(roomSnap map[string]any) map[string]string {
+		out := map[string]string{}
+		for _, item := range roomSnap["members"].([]any) {
+			m := item.(map[string]any)
+			out[m["username"].(string)] = m["flagColor"].(string)
+		}
+		return out
+	}
+
+	adminWS := connectWS(adminToken)
+	defer adminWS.Close()
+	aliceWS := connectWS(aliceToken)
+	defer aliceWS.Close()
+
+	// 1. Admin creates room, Alice joins -> must automatically get different colors.
+	res, _ := callWS(adminWS, "c1", "create", map[string]string{"level": "easy"})
+	if res["ok"] != true {
+		t.Fatalf("create failed: %v", res)
+	}
+	code := res["data"].(map[string]any)["code"].(string)
+
+	res, snap := callWS(aliceWS, "j1", "join", map[string]string{"code": code})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("join failed: %v", res)
+	}
+	colors := memberColors(snap)
+	if colors["admin"] == "" || colors["alice"] == "" || colors["admin"] == colors["alice"] {
+		t.Fatalf("expected distinct non-empty flag colors, got %v", colors)
+	}
+
+	// 2. Both place flags; cells should carry their respective flag colors.
+	res, _ = callWS(adminWS, "f1", "action", map[string]any{"type": "flag", "index": 0, "round": 1})
+	if res["ok"] != true {
+		t.Fatalf("admin flag failed: %v", res)
+	}
+	res, snap = callWS(aliceWS, "f2", "action", map[string]any{"type": "flag", "index": 1, "round": 1})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("alice flag failed: %v", res)
+	}
+	cells := snap["game"].(map[string]any)["cells"].([]any)
+	c0 := cells[0].(map[string]any)
+	c1 := cells[1].(map[string]any)
+	if c0["flagColor"] != colors["admin"] || c1["flagColor"] != colors["alice"] {
+		t.Fatalf("unexpected cell flag colors: c0=%v c1=%v expected=%v", c0, c1, colors)
+	}
+
+	// 3. Alice cannot take Admin's color or an invalid color.
+	res, _ = callWS(aliceWS, "fc_dup", "flag_color", map[string]string{"color": colors["admin"]})
+	if res["ok"] == true {
+		t.Fatalf("expected duplicate flag color to be rejected")
+	}
+	res, _ = callWS(aliceWS, "fc_bad", "flag_color", map[string]string{"color": "rainbow"})
+	if res["ok"] == true {
+		t.Fatalf("expected invalid flag color to be rejected")
+	}
+
+	// 4. Alice switches to violet -> succeeds and updates Alice's existing flag cell without changing Admin's.
+	res, snap = callWS(aliceWS, "fc_ok", "flag_color", map[string]string{"color": "violet"})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("alice change color failed: %v", res)
+	}
+	colors = memberColors(snap)
+	if colors["alice"] != "violet" {
+		t.Fatalf("expected alice color violet, got %v", colors)
+	}
+	cells = snap["game"].(map[string]any)["cells"].([]any)
+	if cells[0].(map[string]any)["flagColor"] != colors["admin"] {
+		t.Fatalf("admin flag color should remain unchanged: %v", cells[0])
+	}
+	if cells[1].(map[string]any)["flagColor"] != "violet" {
+		t.Fatalf("alice existing flag should update to violet: %v", cells[1])
+	}
+
+	// 5. Alice leaves and creates a new room -> preferred color (violet) is remembered.
+	res, _ = callWS(aliceWS, "l1", "leave", map[string]any{})
+	if res["ok"] != true {
+		t.Fatalf("alice leave failed: %v", res)
+	}
+	res, snap = callWS(aliceWS, "c2", "create", map[string]string{"level": "easy"})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("alice create room failed: %v", res)
+	}
+	if got := memberColors(snap)["alice"]; got != "violet" {
+		t.Fatalf("expected alice preferred color violet in new room, got %q", got)
+	}
+
+	// 6. Admin also prefers violet, joins Alice's room -> must automatically fall back to a different unused color.
+	res, _ = callWS(adminWS, "fc_admin_violet", "flag_color", map[string]string{"color": "violet"})
+	if res["ok"] != true {
+		t.Fatalf("admin set violet in solo room failed: %v", res)
+	}
+	aliceCode := snap["code"].(string)
+	res, snap = callWS(adminWS, "j2", "join", map[string]string{"code": aliceCode})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("admin join alice room failed: %v", res)
+	}
+	colors = memberColors(snap)
+	if colors["alice"] != "violet" || colors["admin"] == "violet" || colors["admin"] == "" {
+		t.Fatalf("expected collision fallback for admin, got %v", colors)
+	}
+}

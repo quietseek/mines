@@ -19,11 +19,12 @@ type RoomEvent struct {
 }
 
 type MemberSnapshot struct {
-	ID       int64  `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
-	Score    int    `json:"score"`
-	Online   bool   `json:"online"`
+	ID        int64  `json:"id"`
+	Username  string `json:"username"`
+	Role      string `json:"role"`
+	Score     int    `json:"score"`
+	Online    bool   `json:"online"`
+	FlagColor string `json:"flagColor"`
 }
 
 type RoomSnapshot struct {
@@ -47,6 +48,7 @@ type AdminRoomRow struct {
 type roomMember struct {
 	User      User
 	Score     int
+	FlagColor string
 	Clients   map[*Client]struct{}
 	OfflineAt *time.Time
 }
@@ -304,6 +306,7 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			return
 		}
 		h.mu.Lock()
+		c.user = actor
 		if len(h.rooms) >= h.store.GetSettings().MaxRooms {
 			h.mu.Unlock()
 			reply(nil, errors.New("房间数量已达上限"))
@@ -353,6 +356,7 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			return
 		}
 		h.mu.Lock()
+		c.user = actor
 		room := h.rooms[code]
 		if room == nil {
 			h.mu.Unlock()
@@ -392,7 +396,11 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			reply(nil, errors.New("棋盘已更新，请重试"))
 			return
 		}
-		res, err := room.Game.Act(req.Type, req.Index)
+		memberColor := DefaultFlagColor()
+		if m := room.Members[actor.ID]; m != nil && ValidFlagColor(m.FlagColor) {
+			memberColor = m.FlagColor
+		}
+		res, err := room.Game.ActBy(req.Type, req.Index, actor.ID, memberColor)
 		if err != nil {
 			h.mu.Unlock()
 			reply(nil, err)
@@ -428,6 +436,52 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 		} else {
 			reply(map[string]any{"sound": nil}, nil)
 		}
+
+	case "flag_color":
+		var req struct {
+			Color string `json:"color"`
+		}
+		if err := json.Unmarshal(msg.Data, &req); err != nil {
+			reply(nil, errors.New("无效的旗子颜色"))
+			return
+		}
+		color := strings.TrimSpace(req.Color)
+		if !ValidFlagColor(color) {
+			reply(nil, errors.New("请选择有效的旗子颜色"))
+			return
+		}
+		h.mu.Lock()
+		code := h.membership[actor.ID]
+		room := h.rooms[code]
+		if room == nil || room.Members[actor.ID] == nil {
+			h.mu.Unlock()
+			reply(nil, errors.New("请先加入房间"))
+			return
+		}
+		member := room.Members[actor.ID]
+		for uid, other := range room.Members {
+			if uid != actor.ID && other.FlagColor == color {
+				h.mu.Unlock()
+				reply(nil, fmt.Errorf("该旗子颜色已被 %s 使用", other.User.Username))
+				return
+			}
+		}
+		changed := member.FlagColor != color
+		member.FlagColor = color
+		member.User.FlagColor = color
+		for cl := range h.clients {
+			if cl.user != nil && cl.user.ID == actor.ID {
+				cl.user.FlagColor = color
+			}
+		}
+		if changed {
+			room.Game.UpdatePlayerFlagColor(actor.ID, color)
+			h.addEventLocked(room, fmt.Sprintf("%s 将旗子颜色设为%s", actor.Username, FlagColorName(color)))
+			h.broadcastRoomLocked(room)
+		}
+		h.mu.Unlock()
+		_ = h.store.SetUserFlagColor(actor.ID, color)
+		reply(map[string]any{"color": color}, nil)
 
 	case "restart":
 		var req struct {
@@ -696,11 +750,12 @@ func (h *Hub) snapshotLocked(room *Room) RoomSnapshot {
 	members := make([]MemberSnapshot, 0, len(room.Members))
 	for _, m := range room.Members {
 		members = append(members, MemberSnapshot{
-			ID:       m.User.ID,
-			Username: m.User.Username,
-			Role:     m.User.Role,
-			Score:    m.Score,
-			Online:   len(m.Clients) > 0,
+			ID:        m.User.ID,
+			Username:  m.User.Username,
+			Role:      m.User.Role,
+			Score:     m.Score,
+			Online:    len(m.Clients) > 0,
+			FlagColor: m.FlagColor,
 		})
 	}
 	sort.Slice(members, func(i, j int) bool {
@@ -776,6 +831,24 @@ func (h *Hub) broadcastRoomLocked(room *Room) {
 	h.broadcastLobbyRoomsLocked()
 }
 
+func assignFlagColorLocked(room *Room, preferred string) string {
+	used := make(map[string]bool, len(room.Members))
+	for _, m := range room.Members {
+		if m.FlagColor != "" {
+			used[m.FlagColor] = true
+		}
+	}
+	if ValidFlagColor(preferred) && !used[preferred] {
+		return preferred
+	}
+	for _, opt := range FlagColors {
+		if !used[opt.Key] {
+			return opt.Key
+		}
+	}
+	return DefaultFlagColor()
+}
+
 func (h *Hub) joinLocked(c *Client, room *Room) error {
 	user := c.user
 	if user == nil {
@@ -789,10 +862,12 @@ func (h *Hub) joinLocked(c *Client, room *Room) error {
 	}
 	member := room.Members[user.ID]
 	if member == nil {
+		color := assignFlagColorLocked(room, user.FlagColor)
 		member = &roomMember{
-			User:    *user,
-			Score:   0,
-			Clients: make(map[*Client]struct{}),
+			User:      *user,
+			Score:     0,
+			FlagColor: color,
+			Clients:   make(map[*Client]struct{}),
 		}
 		room.Members[user.ID] = member
 		h.addEventLocked(room, fmt.Sprintf("%s 加入了房间", user.Username))

@@ -20,6 +20,7 @@ type User struct {
 	Username   string `json:"username"`
 	Role       string `json:"role"`
 	InviteCode string `json:"inviteCode,omitempty"`
+	FlagColor  string `json:"flagColor,omitempty"`
 }
 
 type FullUser struct {
@@ -31,6 +32,7 @@ type FullUser struct {
 	Disabled   bool
 	CreatedAt  int64
 	InviteCode string
+	FlagColor  string
 }
 
 type Settings struct {
@@ -162,6 +164,7 @@ func (s *Store) migrate(adminPassword string) error {
 		{"created_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"invite_code", "TEXT"},
 		{"invited_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"},
+		{"flag_color", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, alt := range alterations {
 		if !cols[alt[0]] {
@@ -352,15 +355,23 @@ func (s *Store) UserByToken(token string) *User {
 	}
 	var u User
 	err := s.db.QueryRow(`
-		SELECT users.id, users.username, users.role
+		SELECT users.id, users.username, users.role, COALESCE(users.flag_color, '')
 		FROM sessions
 		JOIN users ON users.id = sessions.user_id
 		WHERE sessions.token = ? AND sessions.expires > ? AND users.disabled = 0
-	`, HashToken(token), time.Now().UnixMilli()).Scan(&u.ID, &u.Username, &u.Role)
+	`, HashToken(token), time.Now().UnixMilli()).Scan(&u.ID, &u.Username, &u.Role, &u.FlagColor)
 	if err != nil {
 		return nil
 	}
 	return &u
+}
+
+func (s *Store) SetUserFlagColor(userID int64, color string) error {
+	if !ValidFlagColor(color) {
+		return errors.New("无效的旗子颜色")
+	}
+	_, err := s.db.Exec("UPDATE users SET flag_color = ? WHERE id = ?", color, userID)
+	return err
 }
 
 func (s *Store) OwnProfile(u *User) *User {
@@ -378,9 +389,9 @@ func (s *Store) FindUserByUsername(username string) (*FullUser, error) {
 	var disabled int
 	var invite sql.NullString
 	err := s.db.QueryRow(`
-		SELECT id, username, salt, password, role, disabled, created_at, invite_code
+		SELECT id, username, salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
 		FROM users WHERE username = ?
-	`, username).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite)
+	`, username).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -397,9 +408,9 @@ func (s *Store) FindUserByID(id int64) (*FullUser, error) {
 	var disabled int
 	var invite sql.NullString
 	err := s.db.QueryRow(`
-		SELECT id, username, salt, password, role, disabled, created_at, invite_code
+		SELECT id, username, salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
 		FROM users WHERE id = ?
-	`, id).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite)
+	`, id).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

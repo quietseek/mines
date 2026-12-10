@@ -15,11 +15,56 @@ export const LEVELS: LevelInfo[] = [
   { key: 'hell', name: '地狱', width: 30, height: 16, mines: 99 },
 ];
 
+export type FlagColorKey =
+  | 'coral'
+  | 'sky'
+  | 'emerald'
+  | 'amber'
+  | 'violet'
+  | 'rose'
+  | 'cyan'
+  | 'crimson'
+  | 'lime'
+  | 'indigo'
+  | 'orchid'
+  | 'slate';
+
+export interface FlagColorOption {
+  key: FlagColorKey;
+  name: string;
+}
+
+export const FLAG_COLORS: FlagColorOption[] = [
+  { key: 'coral', name: '珊瑚橙' },
+  { key: 'sky', name: '晴空蓝' },
+  { key: 'emerald', name: '翡翠绿' },
+  { key: 'amber', name: '琥珀金' },
+  { key: 'violet', name: '丁香紫' },
+  { key: 'rose', name: '蔷薇粉' },
+  { key: 'cyan', name: '青碧色' },
+  { key: 'crimson', name: '绯红色' },
+  { key: 'lime', name: '青柠绿' },
+  { key: 'indigo', name: '靛蓝色' },
+  { key: 'orchid', name: '兰花粉' },
+  { key: 'slate', name: '月影银' },
+];
+
+export const DEFAULT_FLAG_COLOR: FlagColorKey = 'coral';
+
+export function normalizeFlagColor(color?: string): FlagColorKey {
+  return FLAG_COLORS.some((c) => c.key === color) ? (color as FlagColorKey) : DEFAULT_FLAG_COLOR;
+}
+
+export function flagColorName(color?: string): string {
+  return FLAG_COLORS.find((c) => c.key === color)?.name ?? FLAG_COLORS[0].name;
+}
+
 export interface User {
   id: number;
   username: string;
   role: 'admin' | 'player';
   inviteCode?: string;
+  flagColor?: FlagColorKey;
 }
 
 export interface PublicSettings {
@@ -36,6 +81,8 @@ export interface AdminSettings extends PublicSettings {
 export interface PublicCell {
   open: boolean;
   flag: boolean;
+  flagBy?: number;
+  flagColor?: FlagColorKey;
   count?: number;
   mine?: boolean;
 }
@@ -62,6 +109,7 @@ export interface MemberSnapshot {
   role: string;
   score: number;
   online: boolean;
+  flagColor: FlagColorKey;
 }
 
 export interface RoomEvent {

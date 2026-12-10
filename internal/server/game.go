@@ -21,18 +21,66 @@ var Levels = map[string]LevelConfig{
 	"hell":    {Key: "hell", Name: "地狱", Width: 30, Height: 16, Mines: 99},
 }
 
+type FlagColorOption struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+var FlagColors = []FlagColorOption{
+	{Key: "coral", Name: "珊瑚橙"},
+	{Key: "sky", Name: "晴空蓝"},
+	{Key: "emerald", Name: "翡翠绿"},
+	{Key: "amber", Name: "琥珀金"},
+	{Key: "violet", Name: "丁香紫"},
+	{Key: "rose", Name: "蔷薇粉"},
+	{Key: "cyan", Name: "青碧色"},
+	{Key: "crimson", Name: "绯红色"},
+	{Key: "lime", Name: "青柠绿"},
+	{Key: "indigo", Name: "靛蓝色"},
+	{Key: "orchid", Name: "兰花粉"},
+	{Key: "slate", Name: "月影银"},
+}
+
+var flagColorNames = func() map[string]string {
+	m := make(map[string]string, len(FlagColors))
+	for _, c := range FlagColors {
+		m[c.Key] = c.Name
+	}
+	return m
+}()
+
+func DefaultFlagColor() string {
+	return FlagColors[0].Key
+}
+
+func ValidFlagColor(key string) bool {
+	_, ok := flagColorNames[key]
+	return ok
+}
+
+func FlagColorName(key string) string {
+	if name, ok := flagColorNames[key]; ok {
+		return name
+	}
+	return FlagColors[0].Name
+}
+
 type Cell struct {
-	Mine  bool
-	Open  bool
-	Flag  bool
-	Count int
+	Mine      bool
+	Open      bool
+	Flag      bool
+	FlagBy    int64
+	FlagColor string
+	Count     int
 }
 
 type PublicCell struct {
-	Open  bool  `json:"open"`
-	Flag  bool  `json:"flag"`
-	Count *int  `json:"count,omitempty"`
-	Mine  *bool `json:"mine,omitempty"`
+	Open      bool   `json:"open"`
+	Flag      bool   `json:"flag"`
+	FlagBy    int64  `json:"flagBy,omitempty"`
+	FlagColor string `json:"flagColor,omitempty"`
+	Count     *int   `json:"count,omitempty"`
+	Mine      *bool  `json:"mine,omitempty"`
 }
 
 type Game struct {
@@ -140,6 +188,10 @@ func (g *Game) plant(first int) {
 }
 
 func (g *Game) Act(actionType string, index int) (*ActResult, error) {
+	return g.ActBy(actionType, index, 0, "")
+}
+
+func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor string) (*ActResult, error) {
 	if index < 0 || index >= len(g.Cells) {
 		return nil, errors.New("无效的棋格")
 	}
@@ -166,8 +218,15 @@ func (g *Game) Act(actionType string, index int) (*ActResult, error) {
 		}
 		cell.Flag = !cell.Flag
 		if cell.Flag {
+			if !ValidFlagColor(flagColor) {
+				flagColor = DefaultFlagColor()
+			}
+			cell.FlagBy = actorID
+			cell.FlagColor = flagColor
 			return &ActResult{Opened: 0, Text: "插了一面旗", Sound: "flag"}, nil
 		}
+		cell.FlagBy = 0
+		cell.FlagColor = ""
 		return &ActResult{Opened: 0, Text: "收回了一面旗", Sound: "unflag"}, nil
 	}
 
@@ -263,6 +322,17 @@ func (g *Game) Act(actionType string, index int) (*ActResult, error) {
 	return res, nil
 }
 
+func (g *Game) UpdatePlayerFlagColor(userID int64, color string) {
+	if userID == 0 || !ValidFlagColor(color) {
+		return
+	}
+	for i := range g.Cells {
+		if g.Cells[i].Flag && g.Cells[i].FlagBy == userID {
+			g.Cells[i].FlagColor = color
+		}
+	}
+}
+
 func (g *Game) Public() PublicGameView {
 	ended := g.Status == "won" || g.Status == "lost"
 	opened := 0
@@ -275,7 +345,12 @@ func (g *Game) Public() PublicGameView {
 		if c.Flag {
 			flags++
 		}
-		pc := PublicCell{Open: c.Open, Flag: c.Flag}
+		pc := PublicCell{
+			Open:      c.Open,
+			Flag:      c.Flag,
+			FlagBy:    c.FlagBy,
+			FlagColor: c.FlagColor,
+		}
 		if c.Open || ended {
 			cnt := c.Count
 			mine := c.Mine

@@ -2,6 +2,34 @@
 
 每个版本发布时，GitHub Release 的说明取自本文件对应版本的小节，按「修复问题、新增功能、优化改进、下载地址」组织，没有内容的小节不写。发版前请先在这里补充内容。
 
+## v2.0.2
+
+<!-- 亮点：房间内支持自定义且互不相同的个人旗子颜色，桌面端底栏合并与棋盘自适应占满短边 -->
+
+### 新增功能
+
+- **房间内自定义唯一旗子颜色**：
+  - 内置 12 种高区分度旗子配色，适配深色与浅色双主题；进入房间自动分配不重复颜色，并记住个人偏好色。
+  - 支持在底部「旗色」按钮或成员列表中随时更换旗子颜色，已占用颜色自动标注对应成员并禁用，换色后棋盘上本人已插旗帜实时同步变色。
+  - 棋盘旗格按标记玩家着色并支持悬浮查看标记人，底栏与成员列表同步展示每位成员的旗色标识。
+
+### 优化改进
+
+- **桌面端统一底部栏**：将原本上下叠放的实时动态条与操作栏合并为同一条单行浮条，界面更紧凑协调，并释放更多纵向棋盘视野（移动端保留双段触控布局）。
+- **棋盘默认自适应占满短边**：移除桌面端单格低尺寸上限，按窗口可用空间自动贴合占满短边；同时在桌面端底栏新增 `-` / `100%` / `+` 缩放控制按钮（支持 `45% – 250%` 调节及一键还原）。
+
+### 下载地址
+
+| 平台 | 安装包 / 镜像 |
+| --- | --- |
+| macOS（Apple 芯片与 Intel 通用） | [Mines-2.0.2-mac-universal.dmg](https://github.com/quietseek/mines/releases/download/v2.0.2/Mines-2.0.2-mac-universal.dmg) |
+| Windows 10 / 11（安装版） | [Mines-2.0.2-win-x64-setup.exe](https://github.com/quietseek/mines/releases/download/v2.0.2/Mines-2.0.2-win-x64-setup.exe) |
+| Windows 10 / 11（便携版） | [Mines-2.0.2-win-x64-portable.exe](https://github.com/quietseek/mines/releases/download/v2.0.2/Mines-2.0.2-win-x64-portable.exe) |
+| Linux（Debian / Ubuntu） | [Mines-2.0.2-linux-amd64.deb](https://github.com/quietseek/mines/releases/download/v2.0.2/Mines-2.0.2-linux-amd64.deb) |
+| Docker 服务端（`amd64` / `arm64`） | `ghcr.io/quietseek/mines:2.0.2` |
+
+> Windows 需要 WebView2 运行时（系统通常已自带，安装程序会自动补装）；Linux 需要 GTK 4 与 WebKitGTK 6.0（Ubuntu 24.04+ / Debian 13+）。
+
 ## v2.0.1
 
 <!-- 亮点：新增桌面端应用内自动更新，默认服务端口调整为 3654 -->

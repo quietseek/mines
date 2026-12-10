@@ -15,6 +15,7 @@ import {
 import type {
   AdminRoomRow,
   DesktopConfig,
+  FlagColorKey,
   LeaderboardEntry,
   LevelKey,
   PublicSettings,
@@ -428,6 +429,15 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleChangeFlagColor = async (color: FlagColorKey) => {
+    try {
+      await socketRef.current.call('flag_color', { color });
+      setUser((prev) => (prev ? { ...prev, flagColor: color } : prev));
+    } catch (err: any) {
+      showToast(err?.message || '更换旗子颜色失败');
+    }
+  };
+
   if (!ready) return null;
 
   // Full-focus Room View
@@ -458,6 +468,7 @@ export const App: React.FC = () => {
           onLeave={handleLeaveRoom}
           onAction={handleBoardAction}
           onRestart={handleRestart}
+          onChangeFlagColor={handleChangeFlagColor}
           onOpenInvite={() => setInviteOpen(true)}
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
           onVoiceJoin={() => void voiceMgrRef.current?.join()}

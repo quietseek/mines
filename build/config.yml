@@ -7,7 +7,7 @@ info:
   description: "多人实时合作扫雷桌面客户端"
   copyright: "(c) 2026 Mines"
   comments: "Cooperative Multiplayer Minesweeper"
-  version: "2.0.1"
+  version: "2.0.2"
 
 dev_mode:
   root_path: .

@@ -1,22 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { FlagIcon, MineIcon } from './Icons';
-import type { PublicGame } from '../lib/types';
+import { normalizeFlagColor, type PublicGame } from '../lib/types';
 
 interface BoardProps {
   game: PublicGame;
   mode: 'reveal' | 'flag';
   zoom: number;
+  memberNames?: Map<number, string>;
   onZoomChange: (nextZoom: number) => void;
   disabled?: boolean;
   onAction: (type: 'reveal' | 'flag' | 'chord', index: number) => void;
 }
 
-const MIN_ZOOM = 0.65;
-const MAX_ZOOM = 2.0;
+export const MIN_BOARD_ZOOM = 0.45;
+export const MAX_BOARD_ZOOM = 2.5;
 
 function clampZoom(v: number): number {
-  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(v.toFixed(2))));
+  return Math.max(MIN_BOARD_ZOOM, Math.min(MAX_BOARD_ZOOM, Number(v.toFixed(2))));
 }
 
 function colLabel(index: number): string {
@@ -33,6 +34,7 @@ export const Board: React.FC<BoardProps> = ({
   game,
   mode,
   zoom,
+  memberNames,
   onZoomChange,
   disabled,
   onAction,
@@ -83,16 +85,16 @@ export const Board: React.FC<BoardProps> = ({
     const calc = () => {
       const rect = el.getBoundingClientRect();
       const isMobile = window.innerWidth <= 860;
-      const chromeX = isMobile ? 54 : 84;
-      const chromeY = isMobile ? 56 : 84;
-      const availW = Math.max(220, rect.width - chromeX);
-      const availH = Math.max(220, rect.height - chromeY);
+      const chromeX = isMobile ? 58 : 80;
+      const chromeY = isMobile ? 58 : 72;
+      const availW = Math.max(180, rect.width - chromeX);
+      const availH = Math.max(180, rect.height - chromeY);
       const gap = 2;
       const byW = Math.floor((availW - gap * (game.width - 1)) / game.width);
       const byH = Math.floor((availH - gap * (game.height - 1)) / game.height);
       const fit = Math.min(byW, byH);
-      const minCell = isMobile ? (game.width <= 12 ? 22 : 28) : 26;
-      const maxCell = isMobile ? 38 : 48;
+      const minCell = isMobile ? (game.width <= 12 ? 22 : 24) : 18;
+      const maxCell = 128;
       setBaseCell(Math.max(minCell, Math.min(maxCell, fit)));
     };
     calc();
@@ -221,7 +223,7 @@ export const Board: React.FC<BoardProps> = ({
   };
 
   const cellSize = useMemo(
-    () => Math.max(18, Math.min(64, Math.round(baseCell * zoom))),
+    () => Math.max(16, Math.min(160, Math.round(baseCell * zoom))),
     [baseCell, zoom]
   );
 
@@ -372,6 +374,11 @@ export const Board: React.FC<BoardProps> = ({
                 const isRightFlag = ended && cell.flag && Boolean(cell.mine);
                 const showMine = Boolean(cell.mine && (cell.open || ended) && !isRightFlag);
                 const count = cell.open && !cell.mine ? cell.count ?? 0 : 0;
+                const coord = `${colLabels[idx % game.width]}${Math.floor(idx / game.width) + 1}`;
+                const flagColor = cell.flag && !cell.open && !isWrongFlag
+                  ? normalizeFlagColor(cell.flagColor)
+                  : undefined;
+                const flagOwner = cell.flag && cell.flagBy ? memberNames?.get(cell.flagBy) : undefined;
 
                 let cls = 'tile ';
                 if (isExploded) cls += 'open exploded';
@@ -386,6 +393,8 @@ export const Board: React.FC<BoardProps> = ({
                     key={idx}
                     type="button"
                     className={cls}
+                    data-flag-color={flagColor}
+                    title={flagOwner ? `${coord} · ${flagOwner} 标记` : undefined}
                     onClick={() => handleClick(idx)}
                     onDoubleClick={() => {
                       if (!disabled && cell.open && (cell.count ?? 0) > 0) {
@@ -399,7 +408,7 @@ export const Board: React.FC<BoardProps> = ({
                     onTouchEnd={clearLongPress}
                     onTouchCancel={clearLongPress}
                     onKeyDown={(e) => handleKeyDown(e, idx)}
-                    aria-label={`${colLabels[idx % game.width]}${Math.floor(idx / game.width) + 1}`}
+                    aria-label={flagOwner ? `${coord} ${flagOwner} 标记` : coord}
                   >
                     {showMine ? (
                       <MineIcon size={iconSize} />

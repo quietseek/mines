@@ -202,7 +202,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
-			"version": "2.0.1",
+			"version": "2.0.2",
 			"site":    a.store.PublicSettings().SiteName,
 		})
 	})
@@ -339,7 +339,7 @@ func (a *App) Handler() http.Handler {
 			return
 		}
 		a.setSessionCookie(w, token)
-		profile := a.store.OwnProfile(&User{ID: account.ID, Username: account.Username, Role: current.Role})
+		profile := a.store.OwnProfile(&User{ID: account.ID, Username: account.Username, Role: current.Role, FlagColor: current.FlagColor})
 		writeJSON(w, http.StatusOK, map[string]any{"user": profile, "token": token})
 	})
 

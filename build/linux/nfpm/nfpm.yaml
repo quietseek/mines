@@ -6,7 +6,7 @@
 name: "mines"
 arch: ${GOARCH}
 platform: "linux"
-version: "2.0.1"
+version: "2.0.2"
 section: "default"
 priority: "extra"
 maintainer: "quietseek <wexuo@foxmail.com>"
