@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import type { DesktopConfig, LocalServerStatus } from '../lib/types';
+import { defaultAvatarKey } from '../lib/avatars';
 import { ServerPicker } from '../components/ServerPicker';
 import { PreviewField } from '../components/PreviewField';
+import { UserAvatar } from '../components/UserAvatar';
 
 interface AuthPageProps {
   siteName: string;
@@ -12,7 +14,7 @@ interface AuthPageProps {
   onSelectServer: (url: string) => void;
   onUpdateConfig: (next: DesktopConfig) => Promise<void>;
   onLogin: (username: string, password: string) => Promise<void>;
-  onRegister: (username: string, password: string, inviteCode: string) => Promise<void>;
+  onRegister: (username: string, password: string, inviteCode: string, nickname?: string) => Promise<void>;
 }
 
 export const AuthPage: React.FC<AuthPageProps> = ({
@@ -27,6 +29,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>(initialInviteCode ? 'register' : 'login');
   const [username, setUsername] = useState('');
+  const [nickname, setNickname] = useState('');
   const [password, setPassword] = useState('');
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [localStatus, setLocalStatus] = useState<LocalServerStatus | null>(null);
@@ -48,7 +51,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       if (tab === 'login') {
         await onLogin(username.trim(), password);
       } else {
-        await onRegister(username.trim(), password, inviteCode.trim().toUpperCase());
+        await onRegister(username.trim(), password, inviteCode.trim().toUpperCase(), nickname.trim());
       }
     } catch (err: any) {
       setError(err?.message || '操作失败');
@@ -101,7 +104,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
               <div className="field">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <label htmlFor="auth-user">昵称</label>
+                  <label htmlFor="auth-user">用户名</label>
                   {isUsingBuiltInLocal && tab === 'login' && (
                     <button
                       type="button"
@@ -115,6 +118,16 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       填入本地账号
                     </button>
                   )}
+                  {tab === 'register' && (
+                    <span className="auth-avatar-hint" title="注册后自动分配默认头像，可在个人中心随时更换">
+                      <UserAvatar
+                        avatar={defaultAvatarKey(username.trim() || 'player')}
+                        name={nickname.trim() || username.trim() || 'player'}
+                        size={18}
+                      />
+                      默认头像
+                    </span>
+                  )}
                 </div>
                 <input
                   id="auth-user"
@@ -123,10 +136,23 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   autoComplete="username"
                   minLength={2}
                   maxLength={16}
-                  placeholder="2–16 字"
+                  placeholder={tab === 'login' ? '2–16 位用户名' : '2–16 字，用于登录'}
                   required
                 />
               </div>
+
+              {tab === 'register' && (
+                <div className="field">
+                  <label htmlFor="auth-nick">昵称（选填）</label>
+                  <input
+                    id="auth-nick"
+                    value={nickname}
+                    onChange={(e) => setNickname(e.target.value)}
+                    maxLength={20}
+                    placeholder="展示给队友的名字，留空则同用户名"
+                  />
+                </div>
+              )}
 
               <div className="field">
                 <label htmlFor="auth-pass">密码</label>

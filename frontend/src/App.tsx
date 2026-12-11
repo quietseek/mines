@@ -12,17 +12,19 @@ import {
   saveServerToken,
   toggleMaximizeWindow,
 } from './lib/platform';
-import type {
-  AdminRoomRow,
-  DesktopConfig,
-  FlagColorKey,
-  LeaderboardEntry,
-  LevelKey,
-  PublicSettings,
-  RoomSnapshot,
-  UpdateCheck,
-  UpdateState,
-  User,
+import {
+  getDisplayName,
+  type AdminRoomRow,
+  type BoardActionType,
+  type DesktopConfig,
+  type FlagColorKey,
+  type LeaderboardEntry,
+  type LevelKey,
+  type PublicSettings,
+  type RoomSnapshot,
+  type UpdateCheck,
+  type UpdateState,
+  type User,
 } from './lib/types';
 import { AuthPage } from './pages/AuthPage';
 import { LobbyPage } from './pages/LobbyPage';
@@ -30,8 +32,10 @@ import { RoomPage } from './pages/RoomPage';
 import { AdminPage } from './pages/AdminPage';
 import { InviteModal } from './components/InviteModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { ProfileModal } from './components/ProfileModal';
 import { ServerPicker } from './components/ServerPicker';
 import { UpdateModal } from './components/UpdateModal';
+import { UserAvatar } from './components/UserAvatar';
 import { WindowControls } from './components/WindowControls';
 
 const PENDING_KEY = 'mines.pending.invite';
@@ -85,7 +89,7 @@ export const App: React.FC = () => {
   const apiRef = useRef<ApiClient>(new ApiClient(''));
   const socketRef = useRef<GameSocket>(new GameSocket());
   const voiceMgrRef = useRef<RoomVoiceManager | null>(null);
-  const prevGameRef = useRef<{ code: string; round: number; status: string } | null>(null);
+  const prevGameRef = useRef<{ code: string; round: number; status: string; revivesUsed: number } | null>(null);
 
   const [ready, setReady] = useState(false);
   const [config, setConfig] = useState<DesktopConfig>({
@@ -112,6 +116,7 @@ export const App: React.FC = () => {
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState>({ checking: false });
   const [myStats, setMyStats] = useState<LeaderboardEntry | null>(null);
@@ -223,6 +228,11 @@ export const App: React.FC = () => {
         setUser(null);
       }),
       sock.on('settings', (next: PublicSettings) => setSettings(next)),
+      sock.on('profile', (next: User) => {
+        if (next && typeof next.id === 'number') {
+          setUser(next);
+        }
+      }),
       sock.on('rooms', (list: AdminRoomRow[]) => setOnlineRooms(Array.isArray(list) ? list : [])),
       sock.on('left', () => {
         setRoom(null);
@@ -231,19 +241,21 @@ export const App: React.FC = () => {
       }),
       sock.on('room', (snap: RoomSnapshot) => {
         const prev = prevGameRef.current;
-        if (
-          prev &&
-          prev.code === snap.code &&
-          prev.round === snap.game.round &&
-          prev.status === 'playing' &&
-          (snap.game.status === 'won' || snap.game.status === 'lost')
-        ) {
-          gameSound.play(snap.game.status);
+        if (prev && prev.code === snap.code && prev.round === snap.game.round) {
+          if (snap.game.revivesUsed > prev.revivesUsed) {
+            gameSound.play('revive');
+          } else if (
+            prev.status === 'playing' &&
+            (snap.game.status === 'won' || snap.game.status === 'lost')
+          ) {
+            gameSound.play(snap.game.status);
+          }
         }
         prevGameRef.current = {
           code: snap.code,
           round: snap.game.round,
           status: snap.game.status,
+          revivesUsed: snap.game.revivesUsed ?? 0,
         };
         setRoom(snap);
         voiceMgrRef.current?.setRoom(snap.code, snap.voice || []);
@@ -356,8 +368,8 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRegister = async (username: string, password: string, inviteCode: string) => {
-    const res = await apiRef.current.register(username, password, inviteCode);
+  const handleRegister = async (username: string, password: string, inviteCode: string, nickname = '') => {
+    const res = await apiRef.current.register(username, password, inviteCode, nickname);
     apiRef.current.setToken(res.token);
     await saveServerToken(config.activeUrl, res.token);
     setConfig((c) => ({ ...c, tokens: { ...c.tokens, [c.activeUrl]: res.token } }));
@@ -367,6 +379,14 @@ export const App: React.FC = () => {
       clearPendingInvite();
       setPending(null);
     }
+  };
+
+  const handlePasswordChanged = async (newToken: string) => {
+    if (!newToken) return;
+    apiRef.current.setToken(newToken);
+    await saveServerToken(config.activeUrl, newToken);
+    setConfig((c) => ({ ...c, tokens: { ...c.tokens, [c.activeUrl]: newToken } }));
+    socketRef.current.connect(config.activeUrl, newToken);
   };
 
   const handleLogout = async () => {
@@ -407,7 +427,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleBoardAction = async (type: 'reveal' | 'flag' | 'chord', index: number) => {
+  const handleBoardAction = async (type: BoardActionType, index: number) => {
     if (!room) return;
     try {
       const res = await socketRef.current.call<{ sound?: SoundKind | null }>('action', {
@@ -438,6 +458,14 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleChangeReviveLimit = async (count: number) => {
+    try {
+      await socketRef.current.call('revive_limit', { count });
+    } catch (err: any) {
+      showToast(err?.message || '设置复活次数失败');
+    }
+  };
+
   if (!ready) return null;
 
   // Full-focus Room View
@@ -447,6 +475,7 @@ export const App: React.FC = () => {
         <RoomPage
           room={room}
           user={user}
+          siteName={settings.siteName}
           serverBaseUrl={config.activeUrl}
           connected={connected}
           maintenance={settings.maintenance}
@@ -469,8 +498,10 @@ export const App: React.FC = () => {
           onAction={handleBoardAction}
           onRestart={handleRestart}
           onChangeFlagColor={handleChangeFlagColor}
+          onChangeReviveLimit={handleChangeReviveLimit}
           onOpenInvite={() => setInviteOpen(true)}
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenProfile={() => setProfileOpen(true)}
           onVoiceJoin={() => void voiceMgrRef.current?.join()}
           onVoiceLeave={() => voiceMgrRef.current?.leave(true, '')}
           onVoiceMute={() => void voiceMgrRef.current?.toggleMute()}
@@ -492,6 +523,15 @@ export const App: React.FC = () => {
           api={apiRef.current}
           initialLevel={room.game.level}
           onClose={() => setLeaderboardOpen(false)}
+        />
+        <ProfileModal
+          open={profileOpen}
+          user={user}
+          api={apiRef.current}
+          onClose={() => setProfileOpen(false)}
+          onUserUpdated={setUser}
+          onPasswordChanged={handlePasswordChanged}
+          onToast={showToast}
         />
         {desktop && (
         <UpdateModal
@@ -541,10 +581,17 @@ export const App: React.FC = () => {
 
           {user && (
             <>
-              <span className="pill desktop-only">
+              <button
+                type="button"
+                className="user-pill-btn"
+                onClick={() => setProfileOpen(true)}
+                title={`${getDisplayName(user)} (@${user.username}) · 编辑个人资料与修改密码`}
+                aria-label="个人资料与修改密码"
+              >
+                <UserAvatar avatar={user.avatar} name={getDisplayName(user)} size={22} />
+                <span className="user-pill-name desktop-only">{getDisplayName(user)}</span>
                 <span className={`dot ${connected ? 'online' : 'warn'}`} />
-                {user.username}
-              </span>
+              </button>
               {user.role === 'admin' && view !== 'admin' && (
                 <button
                   type="button"
@@ -679,6 +726,15 @@ export const App: React.FC = () => {
             open={leaderboardOpen}
             api={apiRef.current}
             onClose={() => setLeaderboardOpen(false)}
+          />
+          <ProfileModal
+            open={profileOpen}
+            user={user}
+            api={apiRef.current}
+            onClose={() => setProfileOpen(false)}
+            onUserUpdated={setUser}
+            onPasswordChanged={handlePasswordChanged}
+            onToast={showToast}
           />
         </>
       )}

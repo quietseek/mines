@@ -62,9 +62,27 @@ export function flagColorName(color?: string): string {
 export interface User {
   id: number;
   username: string;
+  nickname?: string;
+  avatar?: string;
+  bio?: string;
   role: 'admin' | 'player';
   inviteCode?: string;
   flagColor?: FlagColorKey;
+  createdAt?: number;
+}
+
+export interface ProfileUpdatePayload {
+  username?: string;
+  nickname?: string;
+  avatar?: string;
+  bio?: string;
+  flagColor?: FlagColorKey | '';
+}
+
+export function getDisplayName(u?: { username: string; nickname?: string } | null): string {
+  if (!u) return '';
+  const nick = u.nickname?.trim();
+  return nick || u.username;
 }
 
 export interface PublicSettings {
@@ -78,13 +96,26 @@ export interface AdminSettings extends PublicSettings {
   maxRooms: number;
 }
 
+export type BoardMode = 'reveal' | 'flag' | 'question';
+export type BoardActionType = 'reveal' | 'flag' | 'question' | 'chord';
+
 export interface PublicCell {
   open: boolean;
   flag: boolean;
   flagBy?: number;
   flagColor?: FlagColorKey;
+  question?: boolean;
+  questionBy?: number;
   count?: number;
   mine?: boolean;
+}
+
+export interface ReviveNotice {
+  by: string;
+  used: number;
+  max: number;
+  remaining: number;
+  at: number;
 }
 
 export interface PublicGame {
@@ -98,6 +129,9 @@ export interface PublicGame {
   startedAt: number | null;
   endedAt: number | null;
   exploded?: number;
+  maxRevives: number;
+  revivesUsed: number;
+  lastRevive?: ReviveNotice;
   opened: number;
   flags: number;
   cells: PublicCell[];
@@ -106,6 +140,9 @@ export interface PublicGame {
 export interface MemberSnapshot {
   id: number;
   username: string;
+  nickname?: string;
+  avatar?: string;
+  bio?: string;
   role: string;
   score: number;
   online: boolean;
@@ -122,12 +159,15 @@ export interface VoiceParticipant {
   id: string;
   userId: number;
   username: string;
+  nickname?: string;
+  avatar?: string;
   muted: boolean;
 }
 
 export interface RoomSnapshot {
   code: string;
   host: number;
+  reviveLimit: number;
   game: PublicGame;
   events: RoomEvent[];
   voice: VoiceParticipant[];
@@ -137,6 +177,9 @@ export interface RoomSnapshot {
 export interface LeaderboardEntry {
   id: number;
   username: string;
+  nickname?: string;
+  avatar?: string;
+  bio?: string;
   games: number;
   wins: number;
   revealed: number;
@@ -154,6 +197,9 @@ export interface LeaderboardResponse {
 export interface AdminUserRow {
   id: number;
   username: string;
+  nickname?: string;
+  avatar?: string;
+  bio?: string;
   role: 'admin' | 'player';
   disabled: number;
   created_at: number;
@@ -164,6 +210,7 @@ export interface AdminUserRow {
 export interface AdminRoomRow {
   code: string;
   host: string;
+  hostAvatar?: string;
   level: string;
   status: string;
   members: number;
@@ -252,4 +299,11 @@ export interface InstallUpdateResult {
 export interface UpdateState {
   checking: boolean;
   result?: UpdateCheck;
+}
+
+export interface SaveImageResult {
+  ok: boolean;
+  canceled?: boolean;
+  path?: string;
+  error?: string;
 }

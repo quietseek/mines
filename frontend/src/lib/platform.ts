@@ -3,6 +3,7 @@ import type {
   DesktopConfig,
   InstallUpdateResult,
   LocalServerStatus,
+  SaveImageResult,
   ServerHealth,
   UpdateCheck,
   UpdateProgress,
@@ -324,5 +325,56 @@ export async function copyText(text: string): Promise<boolean> {
     return ok;
   } catch {
     return false;
+  }
+}
+
+export function canCopyImage(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    typeof navigator.clipboard?.write === 'function' &&
+    typeof ClipboardItem !== 'undefined'
+  );
+}
+
+export async function copyPngImage(blob: Blob): Promise<boolean> {
+  if (!canCopyImage()) return false;
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function savePngImage(
+  filename: string,
+  dataUrl: string,
+  blob: Blob
+): Promise<SaveImageResult> {
+  if (isWailsDesktop()) {
+    try {
+      const svc = await getDesktopService();
+      const res = (await svc.SaveImageFile(filename, dataUrl)) as unknown as SaveImageResult;
+      if (res && (res.ok || res.canceled || res.error)) {
+        return res;
+      }
+    } catch {
+      // fall back to browser download below
+    }
+  }
+
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: '浏览器无法触发下载' };
   }
 }

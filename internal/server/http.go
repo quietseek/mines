@@ -186,14 +186,18 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-func decodeJSON(r *http.Request, dst any) error {
+func decodeJSONLimit(r *http.Request, dst any, limit int64) error {
 	defer r.Body.Close()
-	limited := io.LimitReader(r.Body, 8192)
+	limited := io.LimitReader(r.Body, limit)
 	dec := json.NewDecoder(limited)
 	if err := dec.Decode(dst); err != nil {
 		return err
 	}
 	return nil
+}
+
+func decodeJSON(r *http.Request, dst any) error {
+	return decodeJSONLimit(r, dst, 8192)
 }
 
 func (a *App) Handler() http.Handler {
@@ -202,7 +206,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
-			"version": "2.0.3",
+			"version": "2.0.4",
 			"site":    a.store.PublicSettings().SiteName,
 		})
 	})
@@ -213,6 +217,104 @@ func (a *App) Handler() http.Handler {
 			"user":     a.store.OwnProfile(a.currentUser(r)),
 			"settings": a.store.PublicSettings(),
 		})
+	})
+
+	mux.HandleFunc("PATCH /api/me", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		user := a.currentUser(r)
+		if user == nil {
+			writeErr(w, http.StatusUnauthorized, "请先登录")
+			return
+		}
+		if !a.limiter.Allow("profile:"+strconv.FormatInt(user.ID, 10), 30, time.Minute) {
+			writeErr(w, http.StatusTooManyRequests, "修改太频繁，请稍后重试")
+			return
+		}
+		var req struct {
+			Username  *string `json:"username"`
+			Nickname  *string `json:"nickname"`
+			Avatar    *string `json:"avatar"`
+			Bio       *string `json:"bio"`
+			FlagColor *string `json:"flagColor"`
+		}
+		if err := decodeJSONLimit(r, &req, 200*1024); err != nil {
+			writeErr(w, http.StatusBadRequest, "请求格式不正确或内容过大")
+			return
+		}
+		updated, err := a.store.UpdateUserProfile(user.ID, ProfileUpdate{
+			Username:  req.Username,
+			Nickname:  req.Nickname,
+			Avatar:    req.Avatar,
+			Bio:       req.Bio,
+			FlagColor: req.FlagColor,
+		})
+		if err != nil {
+			var apiErr *APIError
+			if errors.As(err, &apiErr) {
+				writeErr(w, apiErr.Status, apiErr.Message)
+				return
+			}
+			writeErr(w, http.StatusInternalServerError, "保存资料失败")
+			return
+		}
+		a.hub.SyncUserProfile(updated)
+		writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+	})
+
+	mux.HandleFunc("POST /api/me/password", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		user := a.currentUser(r)
+		if user == nil {
+			writeErr(w, http.StatusUnauthorized, "请先登录")
+			return
+		}
+		if !a.limiter.Allow("password:"+strconv.FormatInt(user.ID, 10), 15, time.Minute) {
+			writeErr(w, http.StatusTooManyRequests, "操作太频繁，请稍后重试")
+			return
+		}
+		var req struct {
+			CurrentPassword string `json:"currentPassword"`
+			Password        string `json:"password"`
+		}
+		if err := decodeJSON(r, &req); err != nil || !ValidPassword(req.CurrentPassword) || !ValidPassword(req.Password) {
+			writeErr(w, http.StatusBadRequest, "密码需为 8–128 位")
+			return
+		}
+		if req.CurrentPassword == req.Password {
+			writeErr(w, http.StatusBadRequest, "新密码不能与当前密码相同")
+			return
+		}
+		account, err := a.store.FindUserByID(user.ID)
+		if err != nil || account == nil || account.Disabled {
+			writeErr(w, http.StatusUnauthorized, "账号状态异常")
+			return
+		}
+		if !VerifyPassword(req.CurrentPassword, account.Salt, account.Password) {
+			writeErr(w, http.StatusBadRequest, "当前密码不正确")
+			return
+		}
+		ok, err := a.store.UpdateUserPassword(account.ID, account.Password, req.Password)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "修改失败")
+			return
+		}
+		if !ok {
+			writeErr(w, http.StatusConflict, "密码已被修改，请重新登录")
+			return
+		}
+		a.store.DeleteUserSessions(account.ID)
+		a.hub.DisconnectUserSockets(account.ID)
+		newToken, err := a.store.CreateSession(account.ID)
+		if err != nil {
+			a.clearSessionCookie(w)
+			writeErr(w, http.StatusInternalServerError, "密码已更新，请重新登录")
+			return
+		}
+		if account.Role == "admin" {
+			a.store.AddAudit(account.Username, "修改管理员密码", "")
+		}
+		a.setSessionCookie(w, newToken)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "token": newToken})
 	})
 
 	mux.HandleFunc("GET /api/rooms", func(w http.ResponseWriter, r *http.Request) {
@@ -272,14 +374,16 @@ func (a *App) Handler() http.Handler {
 		}
 		var req struct {
 			Username   string `json:"username"`
+			Nickname   string `json:"nickname"`
+			Avatar     string `json:"avatar"`
 			Password   string `json:"password"`
 			InviteCode string `json:"inviteCode"`
 		}
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeJSONLimit(r, &req, 200*1024); err != nil {
 			writeErr(w, http.StatusBadRequest, "请求格式不正确")
 			return
 		}
-		user, err := a.store.RegisterInvitedUser(req.Username, req.Password, req.InviteCode)
+		user, err := a.store.RegisterInvitedUser(req.Username, req.Nickname, req.Avatar, req.Password, req.InviteCode)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) {
@@ -311,8 +415,9 @@ func (a *App) Handler() http.Handler {
 			writeErr(w, http.StatusBadRequest, "请求格式不正确")
 			return
 		}
+		req.Username = strings.TrimSpace(req.Username)
 		if !ValidName(req.Username) || !ValidPassword(req.Password) {
-			writeErr(w, http.StatusBadRequest, "昵称 2–16 字，密码 8–128 位")
+			writeErr(w, http.StatusBadRequest, "用户名 2–16 字，密码 8–128 位")
 			return
 		}
 		account, err := a.store.FindUserByUsername(req.Username)
@@ -325,7 +430,7 @@ func (a *App) Handler() http.Handler {
 			salt, pass = account.Salt, account.Password
 		}
 		if !VerifyPassword(req.Password, salt, pass) || account == nil {
-			writeErr(w, http.StatusUnauthorized, "昵称或密码不正确")
+			writeErr(w, http.StatusUnauthorized, "用户名或密码不正确")
 			return
 		}
 		current, _ := a.store.FindUserByID(account.ID)
@@ -339,7 +444,16 @@ func (a *App) Handler() http.Handler {
 			return
 		}
 		a.setSessionCookie(w, token)
-		profile := a.store.OwnProfile(&User{ID: account.ID, Username: account.Username, Role: current.Role, FlagColor: current.FlagColor})
+		profile := a.store.OwnProfile(&User{
+			ID:        current.ID,
+			Username:  current.Username,
+			Nickname:  current.Nickname,
+			Avatar:    current.Avatar,
+			Bio:       current.Bio,
+			Role:      current.Role,
+			FlagColor: current.FlagColor,
+			CreatedAt: current.CreatedAt,
+		})
 		writeJSON(w, http.StatusOK, map[string]any{"user": profile, "token": token})
 	})
 
@@ -415,13 +529,14 @@ func (a *App) registerAdminRoutes(mux *http.ServeMux) {
 		}
 		var req struct {
 			Username string `json:"username"`
+			Nickname string `json:"nickname"`
 			Password string `json:"password"`
 		}
 		if err := decodeJSON(r, &req); err != nil {
 			writeErr(w, http.StatusBadRequest, "请求格式不正确")
 			return
 		}
-		id, err := a.store.CreatePlayerByAdmin(req.Username, req.Password)
+		id, err := a.store.CreatePlayerByAdmin(req.Username, req.Nickname, req.Password)
 		if err != nil {
 			var apiErr *APIError
 			if errors.As(err, &apiErr) {

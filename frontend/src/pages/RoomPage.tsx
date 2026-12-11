@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -7,6 +7,7 @@ import {
   Copy,
   Crown,
   Heart,
+  ImageDown,
   Maximize2,
   Mic,
   MicOff,
@@ -17,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Sun,
   Target,
@@ -27,23 +29,30 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { FlagIcon, MineIcon } from '../components/Icons';
+import { FlagIcon, MineIcon, QuestionIcon } from '../components/Icons';
 import {
   FLAG_COLORS,
   flagColorName,
+  getDisplayName,
   normalizeFlagColor,
+  type BoardActionType,
+  type BoardMode,
   type FlagColorKey,
+  type ReviveNotice,
   type RoomSnapshot,
   type User,
 } from '../lib/types';
 import type { VoiceViewState } from '../lib/voice';
 import { Board, MAX_BOARD_ZOOM, MIN_BOARD_ZOOM } from '../components/Board';
+import { ExportBoardModal } from '../components/ExportBoardModal';
+import { UserAvatar } from '../components/UserAvatar';
 import { WindowControls } from '../components/WindowControls';
 import { copyText, toggleAppFullscreen, toggleMaximizeWindow } from '../lib/platform';
 
 interface RoomPageProps {
   room: RoomSnapshot;
   user: User;
+  siteName?: string;
   serverBaseUrl: string;
   connected: boolean;
   maintenance: boolean;
@@ -56,11 +65,13 @@ interface RoomPageProps {
   onToggleSound: () => void;
   onSoundVolume: (v: number) => void;
   onLeave: () => void;
-  onAction: (type: 'reveal' | 'flag' | 'chord', index: number) => void;
+  onAction: (type: BoardActionType, index: number) => void;
   onRestart: () => void;
   onChangeFlagColor: (color: FlagColorKey) => Promise<void> | void;
+  onChangeReviveLimit: (count: number) => Promise<void> | void;
   onOpenInvite: () => void;
   onOpenLeaderboard: () => void;
+  onOpenProfile: () => void;
   onVoiceJoin: () => void;
   onVoiceLeave: () => void;
   onVoiceMute: () => void;
@@ -90,6 +101,7 @@ function formatEventTime(ms: number): string {
 export const RoomPage: React.FC<RoomPageProps> = ({
   room,
   user,
+  siteName,
   serverBaseUrl,
   connected,
   maintenance,
@@ -105,8 +117,10 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   onAction,
   onRestart,
   onChangeFlagColor,
+  onChangeReviveLimit,
   onOpenInvite,
   onOpenLeaderboard,
+  onOpenProfile,
   onVoiceJoin,
   onVoiceLeave,
   onVoiceMute,
@@ -115,18 +129,27 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   onVoiceUnlock,
   onToast,
 }) => {
-  const [mode, setMode] = useState<'reveal' | 'flag'>('reveal');
+  const [mode, setMode] = useState<BoardMode>('reveal');
   const [zoom, setZoom] = useState(1);
   const [audioModalOpen, setAudioModalOpen] = useState(false);
   const [flagColorModalOpen, setFlagColorModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [savingFlagColor, setSavingFlagColor] = useState(false);
+  const [savingReviveLimit, setSavingReviveLimit] = useState(false);
   const [roomModalTab, setRoomModalTab] = useState<'members' | 'events' | null>(null);
+  const [reviveAlert, setReviveAlert] = useState<ReviveNotice | null>(null);
+  const lastReviveAtRef = useRef<number>(room.game.lastRevive?.at ?? 0);
   const [now, setNow] = useState(() => Date.now());
 
   const { game } = room;
   const isHost = room.host === user.id;
   const remaining = Math.max(0, game.mines - game.flags);
   const totalSafe = game.width * game.height - game.mines;
+  const maxRevives = Math.max(0, game.maxRevives ?? room.reviveLimit ?? 1);
+  const revivesUsed = Math.max(0, game.revivesUsed ?? 0);
+  const remainingRevives = Math.max(0, maxRevives - revivesUsed);
+  const maxAllowedRevives = Math.max(1, room.members.length);
+  const roomReviveLimit = Math.max(0, Math.min(maxAllowedRevives, room.reviveLimit ?? maxRevives));
   const disabled = !connected || (maintenance && user.role !== 'admin');
   const voiceJoined = voice.phase === 'joined';
   const voiceJoining = voice.phase === 'joining';
@@ -135,14 +158,14 @@ export const RoomPage: React.FC<RoomPageProps> = ({
   const myFlagColor = normalizeFlagColor(myMember?.flagColor ?? user.flagColor);
 
   const memberNames = useMemo(
-    () => new Map(room.members.map((m) => [m.id, m.username])),
+    () => new Map(room.members.map((m) => [m.id, getDisplayName(m)])),
     [room.members]
   );
 
   const ownerByColor = useMemo(() => {
     const map = new Map<FlagColorKey, { id: number; username: string }>();
     for (const m of room.members) {
-      map.set(normalizeFlagColor(m.flagColor), { id: m.id, username: m.username });
+      map.set(normalizeFlagColor(m.flagColor), { id: m.id, username: getDisplayName(m) });
     }
     return map;
   }, [room.members]);
@@ -159,9 +182,42 @@ export const RoomPage: React.FC<RoomPageProps> = ({
     }
   };
 
+  const handleStepReviveLimit = async (delta: number) => {
+    if (!isHost || disabled || savingReviveLimit) return;
+    const next = Math.max(0, Math.min(room.members.length, roomReviveLimit + delta));
+    if (next === roomReviveLimit) return;
+    setSavingReviveLimit(true);
+    try {
+      await onChangeReviveLimit(next);
+    } finally {
+      setSavingReviveLimit(false);
+    }
+  };
+
   useEffect(() => {
     setZoom(1);
   }, [room.code, game.level]);
+
+  useEffect(() => {
+    lastReviveAtRef.current = game.lastRevive?.at ?? 0;
+    setReviveAlert(null);
+  }, [room.code, game.round]);
+
+  useEffect(() => {
+    if (!game.lastRevive || game.lastRevive.at <= lastReviveAtRef.current) return;
+    lastReviveAtRef.current = game.lastRevive.at;
+    setReviveAlert(game.lastRevive);
+    const id = setTimeout(() => {
+      setReviveAlert((cur) => (cur?.at === game.lastRevive?.at ? null : cur));
+    }, 3800);
+    return () => clearTimeout(id);
+  }, [game.lastRevive]);
+
+  useEffect(() => {
+    if (game.status !== 'playing') {
+      setReviveAlert(null);
+    }
+  }, [game.status]);
 
   useEffect(() => {
     if (game.status !== 'playing') return;
@@ -207,7 +263,7 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           if (e.target === e.currentTarget) void toggleMaximizeWindow();
         }}
       >
-        <div className="hud-group">
+        <div className="hud-group hud-left">
           <button type="button" className="icon-btn" onClick={onLeave} title="返回大厅" aria-label="返回大厅">
             <ArrowLeft size={18} />
           </button>
@@ -236,8 +292,26 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           </span>
         </div>
 
-        <div className="hud-group">
+        <div className="hud-group hud-right">
           <span className={`dot ${connected ? 'online' : 'offline'}`} title={connected ? '已连接' : '连接中断'} />
+          <button
+            type="button"
+            className="room-avatar-btn"
+            onClick={onOpenProfile}
+            title={`${getDisplayName(user)} · 个人资料与修改密码`}
+            aria-label="个人资料与修改密码"
+          >
+            <UserAvatar avatar={user.avatar} name={getDisplayName(user)} size={24} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setExportModalOpen(true)}
+            title="导出棋局图片"
+            aria-label="导出棋局图片"
+          >
+            <ImageDown size={16} />
+          </button>
           <button type="button" className="icon-btn" onClick={onOpenInvite} title="邀请" aria-label="邀请">
             <UserPlus size={16} />
           </button>
@@ -271,11 +345,28 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           {game.status === 'won' && (
             <div className="result-chip won" role="status">
               <span>合作通关 · {formatTimer(game.startedAt, game.endedAt, now)}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setExportModalOpen(true)}
+                title="导出棋局图片"
+              >
+                <ImageDown size={13} /> 导出
+              </button>
               {isHost && (
                 <button type="button" className="btn btn-primary btn-sm" onClick={onRestart}>
                   再来一局
                 </button>
               )}
+            </div>
+          )}
+
+          {reviveAlert && game.status === 'playing' && (
+            <div className="result-chip revived" role="alert">
+              <ShieldAlert size={15} />
+              <span>
+                {reviveAlert.by} 触雷触发复活 · 剩余 {reviveAlert.remaining}/{reviveAlert.max} 次
+              </span>
             </div>
           )}
 
@@ -297,9 +388,11 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                   type="button"
                   className={mode === 'reveal' ? 'active' : ''}
                   onClick={() => setMode('reveal')}
-                  title="左键挖开（右键仍可直接标旗）"
+                  title="左键挖开（右键/长按可循环标旗与问号）"
+                  aria-label="挖开"
                 >
-                  <Pickaxe size={14} /> 挖开
+                  <Pickaxe size={14} />
+                  <span className="mode-label">挖开</span>
                 </button>
                 <button
                   type="button"
@@ -307,8 +400,20 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                   data-flag-color={myFlagColor}
                   onClick={() => setMode('flag')}
                   title="点击或右键标旗"
+                  aria-label="标旗"
                 >
-                  <FlagIcon size={14} /> 标旗
+                  <FlagIcon size={14} />
+                  <span className="mode-label">标旗</span>
+                </button>
+                <button
+                  type="button"
+                  className={mode === 'question' ? 'active question-active' : 'question-mode-btn'}
+                  onClick={() => setMode('question')}
+                  title="标记疑问（?）"
+                  aria-label="疑问"
+                >
+                  <QuestionIcon size={14} />
+                  <span className="mode-label">疑问</span>
                 </button>
               </div>
 
@@ -426,18 +531,31 @@ export const RoomPage: React.FC<RoomPageProps> = ({
             <div className="bottom-bar-feed">
               <button
                 type="button"
+                className="ticker-life-btn mono"
+                onClick={() => setRoomModalTab('members')}
+                title={`可复活次数：本局剩余 ${remainingRevives}/${maxRevives} 次${isHost ? '（点击设置）' : ''}`}
+                aria-label={`可复活次数 ${remainingRevives}/${maxRevives}`}
+              >
+                <Heart
+                  size={11}
+                  style={{
+                    color:
+                      game.status === 'lost'
+                        ? 'var(--text-muted)'
+                        : remainingRevives > 0
+                        ? 'var(--danger)'
+                        : 'var(--warn)',
+                  }}
+                  fill={game.status === 'lost' || remainingRevives === 0 ? 'none' : 'currentColor'}
+                />
+                <span>{remainingRevives}/{maxRevives}</span>
+              </button>
+              <button
+                type="button"
                 className="ticker-event-btn"
                 onClick={() => setRoomModalTab('events')}
                 title="查看全部动态"
               >
-                <span className="ticker-life mono">
-                  <Heart
-                    size={11}
-                    style={{ color: game.status === 'lost' ? 'var(--text-muted)' : 'var(--danger)' }}
-                    fill={game.status === 'lost' ? 'none' : 'currentColor'}
-                  />
-                  {game.status === 'lost' ? '0/1' : '1/1'}
-                </span>
                 {latestEvent ? (
                   <>
                     <span className="event-time mono">{formatEventTime(latestEvent.at)}</span>
@@ -454,19 +572,21 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                     const vp = voiceByUserId.get(m.id);
                     const speaking = vp ? voice.speakingIds.has(vp.id) : false;
                     const mColor = normalizeFlagColor(m.flagColor);
+                    const mName = getDisplayName(m);
                     return (
                       <button
                         key={m.id}
                         type="button"
                         className={`ticker-member-chip${speaking ? ' speaking' : ''}`}
                         onClick={() => setRoomModalTab('members')}
-                        title={`${m.username} · 旗色 ${flagColorName(mColor)} · 本局挖开 ${m.score} 格`}
+                        title={`${mName} · 旗色 ${flagColorName(mColor)} · 本局挖开 ${m.score} 格`}
                       >
+                        <UserAvatar avatar={m.avatar} name={mName} size={16} />
                         <span className={`dot ${m.online ? 'online' : 'offline'}`} />
                         <span className="member-flag-icon" data-flag-color={mColor} aria-hidden="true">
                           <FlagIcon size={11} />
                         </span>
-                        <span>{m.username}</span>
+                        <span>{mName}</span>
                         <span className="mono ticker-member-score">{m.score}</span>
                       </button>
                     );
@@ -515,15 +635,72 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                 <span className="pill mono" style={{ height: 24, fontSize: 11.5 }}>
                   <Heart
                     size={11}
-                    style={{ color: game.status === 'lost' ? 'var(--text-muted)' : 'var(--danger)' }}
-                    fill={game.status === 'lost' ? 'none' : 'currentColor'}
+                    style={{
+                      color:
+                        game.status === 'lost'
+                          ? 'var(--text-muted)'
+                          : remainingRevives > 0
+                          ? 'var(--danger)'
+                          : 'var(--warn)',
+                    }}
+                    fill={game.status === 'lost' || remainingRevives === 0 ? 'none' : 'currentColor'}
                   />
-                  {game.status === 'lost' ? '0/1' : '1/1'} · {game.name} #{game.round}
+                  复活 {remainingRevives}/{maxRevives} · {game.name} #{game.round}
                 </span>
               </div>
               <button type="button" className="icon-btn" onClick={() => setRoomModalTab(null)} aria-label="关闭">
                 <X size={18} />
               </button>
+            </div>
+
+            <div className="revive-setting-card">
+              <div className="revive-setting-info">
+                <div className="revive-setting-title">
+                  <Heart
+                    size={13}
+                    style={{ color: remainingRevives > 0 && game.status !== 'lost' ? 'var(--danger)' : 'var(--warn)' }}
+                    fill={remainingRevives > 0 && game.status !== 'lost' ? 'currentColor' : 'none'}
+                  />
+                  <span>可复活次数</span>
+                  <span className="mono revive-setting-badge">
+                    本局剩余 {remainingRevives}/{maxRevives}
+                  </span>
+                </div>
+                <p className="revive-setting-desc">
+                  触雷仅提醒不揭露雷区，超出次数则结束；上限不超过房间人数（{room.members.length} 人）
+                </p>
+              </div>
+              {isHost ? (
+                <div className="revive-stepper" role="group" aria-label="设置房间可复活次数">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={disabled || savingReviveLimit || roomReviveLimit <= 0}
+                    onClick={() => void handleStepReviveLimit(-1)}
+                    title="减少复活次数"
+                    aria-label="减少复活次数"
+                  >
+                    <Minus size={14} />
+                  </button>
+                  <span className="mono revive-stepper-val">
+                    {roomReviveLimit}/{room.members.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={disabled || savingReviveLimit || roomReviveLimit >= room.members.length}
+                    onClick={() => void handleStepReviveLimit(1)}
+                    title="增加复活次数"
+                    aria-label="增加复活次数"
+                  >
+                    <Plus size={14} />
+                  </button>
+                </div>
+              ) : (
+                <span className="pill mono revive-readonly-pill">
+                  {roomReviveLimit} 次 · 房主控制
+                </span>
+              )}
             </div>
 
             <div className="segmented" role="tablist">
@@ -557,27 +734,41 @@ export const RoomPage: React.FC<RoomPageProps> = ({
                   const vp = voiceByUserId.get(m.id);
                   const speaking = vp ? voice.speakingIds.has(vp.id) : false;
                   const mColor = normalizeFlagColor(m.flagColor);
+                  const mName = getDisplayName(m);
+                  const showHandle = mName !== m.username;
                   return (
                     <div key={m.id} className={`member-row${speaking ? ' speaking-row' : ''}`}>
                       <div className="member-left">
-                        <span className={`dot ${m.online ? 'online' : 'offline'}`} />
-                        <span className="member-name">
-                          {m.username}
-                          {m.id === user.id ? ' (你)' : ''}
+                        <span className="member-avatar-wrap">
+                          <UserAvatar avatar={m.avatar} name={mName} size={28} />
+                          <span className={`member-status-dot dot ${m.online ? 'online' : 'offline'}`} />
                         </span>
-                        {m.id === room.host && (
-                          <Crown size={13} style={{ color: 'var(--warn)', flexShrink: 0 }} />
-                        )}
-                        {vp && (
-                          vp.muted ? (
-                            <MicOff size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                          ) : (
-                            <Mic
-                              size={12}
-                              style={{ color: speaking ? 'var(--success)' : 'var(--text-secondary)', flexShrink: 0 }}
-                            />
-                          )
-                        )}
+                        <div className="member-name-wrap">
+                          <div className="member-name-line">
+                            <span className="member-name">
+                              {mName}
+                              {m.id === user.id ? ' (你)' : ''}
+                            </span>
+                            {m.id === room.host && (
+                              <Crown size={13} style={{ color: 'var(--warn)', flexShrink: 0 }} />
+                            )}
+                            {vp && (
+                              vp.muted ? (
+                                <MicOff size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                              ) : (
+                                <Mic
+                                  size={12}
+                                  style={{ color: speaking ? 'var(--success)' : 'var(--text-secondary)', flexShrink: 0 }}
+                                />
+                              )
+                            )}
+                          </div>
+                          {(m.bio || showHandle) && (
+                            <span className="member-subtext" title={m.bio || `@${m.username}`}>
+                              {m.bio || `@${m.username}`}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="member-right">
                         {m.id === user.id ? (
@@ -654,7 +845,8 @@ export const RoomPage: React.FC<RoomPageProps> = ({
               </div>
               <div className="flag-picker-meta">
                 <div className="flag-picker-current">
-                  <span>{user.username}</span>
+                  <UserAvatar avatar={user.avatar} name={getDisplayName(user)} size={20} />
+                  <span>{getDisplayName(user)}</span>
                   <span className="member-flag-pill" data-flag-color={myFlagColor}>
                     {flagColorName(myFlagColor)}
                   </span>
@@ -847,6 +1039,15 @@ export const RoomPage: React.FC<RoomPageProps> = ({
           </div>
         </div>
       )}
+
+      <ExportBoardModal
+        open={exportModalOpen}
+        room={room}
+        theme={theme}
+        siteName={siteName}
+        onClose={() => setExportModalOpen(false)}
+        onToast={onToast}
+      />
     </div>
   );
 };

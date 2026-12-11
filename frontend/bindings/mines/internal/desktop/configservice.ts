@@ -70,6 +70,13 @@ export function SaveConfig(cfg: $models.DesktopConfig): $CancellablePromise<void
     return $Call.ByID(1073254718, cfg);
 }
 
+/**
+ * SaveImageFile opens a native save dialog on desktop and writes the PNG bytes to disk.
+ */
+export function SaveImageFile(filename: string, dataBase64: string): $CancellablePromise<$models.SaveImageResult> {
+    return $Call.ByID(3661910667, filename, dataBase64);
+}
+
 export function SaveServerToken(serverURL: string, token: string): $CancellablePromise<void> {
     return $Call.ByID(3277904376, serverURL, token);
 }

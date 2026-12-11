@@ -93,6 +93,8 @@ type VoiceParticipant struct {
 	ID       string `json:"id"`
 	UserID   int64  `json:"userId"`
 	Username string `json:"username"`
+	Nickname string `json:"nickname,omitempty"`
+	Avatar   string `json:"avatar,omitempty"`
 	Muted    bool   `json:"muted"`
 }
 
@@ -102,6 +104,8 @@ type voiceEntry struct {
 	code     string
 	userID   int64
 	username string
+	nickname string
+	avatar   string
 	muted    bool
 	client   *Client
 }

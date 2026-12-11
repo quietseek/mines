@@ -442,3 +442,482 @@ func TestRoomFlagColorsUniqueAndCustomizable(t *testing.T) {
 		t.Fatalf("expected collision fallback for admin, got %v", colors)
 	}
 }
+
+func TestQuestionMarkAndReviveEngine(t *testing.T) {
+	g, err := CreateGame("easy", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.MaxRevives != 1 || g.RevivesUsed != 0 {
+		t.Fatalf("expected default MaxRevives=1 RevivesUsed=0, got %d/%d", g.RevivesUsed, g.MaxRevives)
+	}
+
+	// Question mark toggles cleanly, switches mutually exclusively with flag, and doesn't count as flag.
+	res, err := g.ActBy("question", 2, 10, "")
+	if err != nil || res == nil || !g.Cells[2].Question || g.Cells[2].QuestionBy != 10 {
+		t.Fatalf("expected question set: res=%+v err=%v cell=%+v", res, err, g.Cells[2])
+	}
+	if pub := g.Public(); pub.Flags != 0 || !pub.Cells[2].Question {
+		t.Fatalf("question should not count as flag and should appear in public view")
+	}
+
+	// Flagging a questioned cell replaces question with flag.
+	res, err = g.ActBy("flag", 2, 10, "coral")
+	if err != nil || res == nil || !g.Cells[2].Flag || g.Cells[2].Question {
+		t.Fatalf("flagging questioned cell failed: cell=%+v", g.Cells[2])
+	}
+	// Questioning a flagged cell replaces flag with question.
+	res, err = g.ActBy("question", 2, 11, "")
+	if err != nil || res == nil || g.Cells[2].Flag || !g.Cells[2].Question || g.Cells[2].QuestionBy != 11 {
+		t.Fatalf("questioning flagged cell failed: cell=%+v", g.Cells[2])
+	}
+
+	// Revealing first click opens cell 0 (and neighbors including cell 2 if zero-flood, or explicitly reveal a safe questioned cell).
+	if _, err := g.ActBy("reveal", 0, 10, ""); err != nil {
+		t.Fatalf("first reveal failed: %v", err)
+	}
+
+	// Find a mine cell and verify first hit triggers revive without revealing minefield.
+	mineIdx := -1
+	for i, c := range g.Cells {
+		if c.Mine {
+			mineIdx = i
+			break
+		}
+	}
+	if mineIdx < 0 {
+		t.Fatal("expected at least one mine")
+	}
+
+	res, err = g.ActBy("reveal", mineIdx, 10, "")
+	if err != nil || res == nil || !res.Revived {
+		t.Fatalf("expected first mine hit to revive: res=%+v err=%v", res, err)
+	}
+	if g.Status != "playing" || g.RevivesUsed != 1 || g.Exploded != nil || g.Cells[mineIdx].Open {
+		t.Fatalf("revive should keep game playing and mine closed: status=%s used=%d open=%v", g.Status, g.RevivesUsed, g.Cells[mineIdx].Open)
+	}
+	pub := g.Public()
+	if pub.Cells[mineIdx].Mine != nil || pub.Cells[mineIdx].Count != nil || pub.Cells[mineIdx].Open {
+		t.Fatalf("revive must not leak hidden mine cell: %+v", pub.Cells[mineIdx])
+	}
+
+	// Second mine hit exceeds MaxRevives (1) and ends the game.
+	res, err = g.ActBy("reveal", mineIdx, 10, "")
+	if err != nil || res == nil || res.Revived {
+		t.Fatalf("expected second mine hit to end game: res=%+v err=%v", res, err)
+	}
+	if g.Status != "lost" || g.Exploded == nil || *g.Exploded != mineIdx || !g.Cells[mineIdx].Open {
+		t.Fatalf("expected lost state after exceeding revives: status=%s exploded=%v", g.Status, g.Exploded)
+	}
+}
+
+func TestRoomReviveLimitHostControlAndClamping(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "game.sqlite")
+	app, err := NewApp(Config{
+		DBPath:        dbPath,
+		AdminPassword: "AdminPassword123",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+
+	postJSON := func(path string, body any) map[string]any {
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return out
+	}
+
+	adminLogin := postJSON("/api/login", map[string]string{
+		"username": "admin",
+		"password": "AdminPassword123",
+	})
+	adminToken := adminLogin["token"].(string)
+	inviteCode := adminLogin["user"].(map[string]any)["inviteCode"].(string)
+
+	aliceReg := postJSON("/api/register", map[string]string{
+		"username":   "alice",
+		"password":   "AlicePassword123",
+		"inviteCode": inviteCode,
+	})
+	aliceToken := aliceReg["token"].(string)
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	connectWS := func(tok string) *websocket.Conn {
+		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		_ = c.WriteJSON(map[string]any{"id": "auth", "event": "auth", "data": map[string]string{"token": tok}})
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read: %v", err)
+			}
+			if m["ack"] == "auth" {
+				break
+			}
+		}
+		return c
+	}
+
+	callWS := func(c *websocket.Conn, id, event string, data any) (map[string]any, map[string]any) {
+		_ = c.WriteJSON(map[string]any{"id": id, "event": event, "data": data})
+		var lastRoom map[string]any
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read %s: %v", event, err)
+			}
+			if m["event"] == "room" {
+				lastRoom = m["data"].(map[string]any)
+			}
+			if m["ack"] == id {
+				return m, lastRoom
+			}
+		}
+	}
+
+	adminWS := connectWS(adminToken)
+	defer adminWS.Close()
+	aliceWS := connectWS(aliceToken)
+	defer aliceWS.Close()
+
+	// 1. Create room (1 player) -> default reviveLimit = 1; setting 2 must fail.
+	res, snap := callWS(adminWS, "c1", "create", map[string]string{"level": "easy"})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("create failed: %v", res)
+	}
+	if int(snap["reviveLimit"].(float64)) != 1 {
+		t.Fatalf("expected default reviveLimit=1, got %v", snap["reviveLimit"])
+	}
+	code := res["data"].(map[string]any)["code"].(string)
+
+	res, _ = callWS(adminWS, "rl_over1", "revive_limit", map[string]int{"count": 2})
+	if res["ok"] == true {
+		t.Fatal("expected revive_limit > member count to fail")
+	}
+
+	// 2. Alice joins (2 players) -> non-host cannot change; host can set to 2.
+	res, _ = callWS(aliceWS, "j1", "join", map[string]string{"code": code})
+	if res["ok"] != true {
+		t.Fatalf("alice join failed: %v", res)
+	}
+	res, _ = callWS(aliceWS, "rl_nonhost", "revive_limit", map[string]int{"count": 2})
+	if res["ok"] == true {
+		t.Fatal("expected non-host revive_limit to fail")
+	}
+	res, snap = callWS(adminWS, "rl_2", "revive_limit", map[string]int{"count": 2})
+	if res["ok"] != true || snap == nil || int(snap["reviveLimit"].(float64)) != 2 {
+		t.Fatalf("expected host revive_limit=2 to succeed: res=%v snap=%v", res, snap)
+	}
+
+	// 3. Restart preserves reviveLimit=2.
+	res, snap = callWS(adminWS, "rs1", "restart", map[string]any{})
+	if res["ok"] != true || snap == nil {
+		t.Fatalf("restart failed: %v", res)
+	}
+	if int(snap["game"].(map[string]any)["maxRevives"].(float64)) != 2 {
+		t.Fatalf("expected maxRevives=2 after restart, got %v", snap["game"].(map[string]any)["maxRevives"])
+	}
+
+	// 4. Alice leaves -> member count drops to 1, reviveLimit clamps to 1.
+	res, _ = callWS(aliceWS, "lv1", "leave", map[string]any{})
+	if res["ok"] != true {
+		t.Fatalf("alice leave failed: %v", res)
+	}
+	// Read room update on adminWS
+	var clampedSnap map[string]any
+	for {
+		var m map[string]any
+		if err := adminWS.ReadJSON(&m); err != nil {
+			t.Fatalf("admin read after leave: %v", err)
+		}
+		if m["event"] == "room" {
+			data := m["data"].(map[string]any)
+			if len(data["members"].([]any)) == 1 {
+				clampedSnap = data
+				break
+			}
+		}
+	}
+	if int(clampedSnap["reviveLimit"].(float64)) != 1 || int(clampedSnap["game"].(map[string]any)["maxRevives"].(float64)) != 1 {
+		t.Fatalf("expected reviveLimit & maxRevives clamped to 1, got %v / %v", clampedSnap["reviveLimit"], clampedSnap["game"].(map[string]any)["maxRevives"])
+	}
+}
+
+
+func TestUserProfileAvatarsAndPasswordChange(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "game.sqlite")
+	app, err := NewApp(Config{
+		DBPath:        dbPath,
+		AdminPassword: "AdminPassword123",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+
+	srv := httptest.NewServer(app.Handler())
+	defer srv.Close()
+
+	doJSON := func(method, path, token string, body any) (*http.Response, map[string]any) {
+		var reader *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			reader = bytes.NewReader(raw)
+		} else {
+			reader = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, srv.URL+path, reader)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp, out
+	}
+
+	// 1. Admin login gets default preset avatar
+	resp, adminLogin := doJSON(http.MethodPost, "/api/login", "", map[string]string{
+		"username": "admin",
+		"password": "AdminPassword123",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("admin login failed: %d %v", resp.StatusCode, adminLogin)
+	}
+	adminToken := adminLogin["token"].(string)
+	adminUser := adminLogin["user"].(map[string]any)
+	inviteCode := adminUser["inviteCode"].(string)
+	if av, _ := adminUser["avatar"].(string); !IsPresetAvatar(av) {
+		t.Fatalf("expected admin default preset avatar, got %q", av)
+	}
+
+	// 2. Register Alice with optional nickname -> gets default preset avatar
+	resp, aliceReg := doJSON(http.MethodPost, "/api/register", "", map[string]string{
+		"username":   "alice",
+		"nickname":   "爱丽丝",
+		"password":   "AlicePassword123",
+		"inviteCode": inviteCode,
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("alice register failed: %d %v", resp.StatusCode, aliceReg)
+	}
+	aliceToken := aliceReg["token"].(string)
+	aliceUser := aliceReg["user"].(map[string]any)
+	if aliceUser["nickname"] != "爱丽丝" {
+		t.Fatalf("expected nickname 爱丽丝, got %v", aliceUser["nickname"])
+	}
+	if av, _ := aliceUser["avatar"].(string); !IsPresetAvatar(av) {
+		t.Fatalf("expected alice default preset avatar, got %q", av)
+	}
+
+	// Register Bob to test uniqueness conflicts
+	resp, _ = doJSON(http.MethodPost, "/api/register", "", map[string]string{
+		"username":   "bob",
+		"password":   "BobPassword123",
+		"inviteCode": inviteCode,
+	})
+	if resp.StatusCode != 201 {
+		t.Fatalf("bob register failed: %d", resp.StatusCode)
+	}
+
+	// 3. Connect WS for Admin & Alice in a room to verify live profile broadcast
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	connectWS := func(tok string) *websocket.Conn {
+		c, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatalf("ws dial: %v", err)
+		}
+		_ = c.WriteJSON(map[string]any{"id": "auth", "event": "auth", "data": map[string]string{"token": tok}})
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read: %v", err)
+			}
+			if m["ack"] == "auth" {
+				break
+			}
+		}
+		return c
+	}
+	callWS := func(c *websocket.Conn, id, event string, data any) map[string]any {
+		_ = c.WriteJSON(map[string]any{"id": id, "event": event, "data": data})
+		for {
+			var m map[string]any
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatalf("ws read %s: %v", event, err)
+			}
+			if m["ack"] == id {
+				return m
+			}
+		}
+	}
+
+	adminWS := connectWS(adminToken)
+	defer adminWS.Close()
+	aliceWS := connectWS(aliceToken)
+	defer aliceWS.Close()
+
+	res := callWS(adminWS, "c1", "create", map[string]string{"level": "easy"})
+	code := res["data"].(map[string]any)["code"].(string)
+	if r := callWS(aliceWS, "j1", "join", map[string]string{"code": code}); r["ok"] != true {
+		t.Fatalf("alice join failed: %v", r)
+	}
+
+	// 4. Reject invalid profile edits (duplicate username, admin username, XSS SVG avatar, fake PNG)
+	resp, _ = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"username": "bob"})
+	if resp.StatusCode != 409 {
+		t.Fatalf("expected 409 for duplicate username, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"username": "admin"})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 for reserved username admin, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"avatar": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 for svg avatar, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"avatar": "data:image/png;base64,aGVsbG8gd29ybGQgZmFrZSBwbmc="})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 for fake png header, got %d", resp.StatusCode)
+	}
+	// Admin cannot change own login username, but can change nickname & bio
+	resp, _ = doJSON(http.MethodPatch, "/api/me", adminToken, map[string]string{"username": "superadmin"})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 when admin changes username, got %d", resp.StatusCode)
+	}
+	resp, adminUpdated := doJSON(http.MethodPatch, "/api/me", adminToken, map[string]string{
+		"nickname": "房管大人",
+		"bio":      "维护秩序",
+	})
+	if resp.StatusCode != 200 || adminUpdated["user"].(map[string]any)["nickname"] != "房管大人" {
+		t.Fatalf("expected admin nickname update to succeed: %d %v", resp.StatusCode, adminUpdated)
+	}
+
+	// 5. Alice updates username, nickname, preset avatar, bio -> room broadcast reflects it
+	resp, updated := doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{
+		"username":  "alice_pro",
+		"nickname":  "扫雷小王",
+		"avatar":    "preset:violet-owl",
+		"bio":       "专注排雷",
+		"flagColor": "sky",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("alice profile update failed: %d %v", resp.StatusCode, updated)
+	}
+	uMap := updated["user"].(map[string]any)
+	if uMap["username"] != "alice_pro" || uMap["nickname"] != "扫雷小王" || uMap["avatar"] != "preset:violet-owl" || uMap["bio"] != "专注排雷" {
+		t.Fatalf("unexpected updated user: %v", uMap)
+	}
+
+	// Verify admin receives updated room snapshot with Alice's new profile
+	_ = adminWS.SetReadDeadline(time.Now().Add(3 * time.Second))
+	foundSynced := false
+	for !foundSynced {
+		var m map[string]any
+		if err := adminWS.ReadJSON(&m); err != nil {
+			t.Fatalf("waiting for room sync on adminWS: %v", err)
+		}
+		if m["event"] == "room" {
+			data := m["data"].(map[string]any)
+			for _, item := range data["members"].([]any) {
+				mem := item.(map[string]any)
+				if mem["username"] == "alice_pro" && mem["nickname"] == "扫雷小王" && mem["avatar"] == "preset:violet-owl" && mem["bio"] == "专注排雷" {
+					foundSynced = true
+					break
+				}
+			}
+		}
+	}
+
+	// 6. Custom valid PNG avatar (1x1 transparent PNG) succeeds; empty avatar resets to default preset
+	validPNG := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	resp, updated = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"avatar": validPNG})
+	if resp.StatusCode != 200 || updated["user"].(map[string]any)["avatar"] != validPNG {
+		t.Fatalf("expected valid PNG avatar to succeed: %d %v", resp.StatusCode, updated)
+	}
+	resp, updated = doJSON(http.MethodPatch, "/api/me", aliceToken, map[string]string{"avatar": ""})
+	if resp.StatusCode != 200 || !IsPresetAvatar(updated["user"].(map[string]any)["avatar"].(string)) {
+		t.Fatalf("expected empty avatar to reset to default preset: %d %v", resp.StatusCode, updated)
+	}
+
+	// 7. Self-service password change
+	resp, _ = doJSON(http.MethodPost, "/api/me/password", aliceToken, map[string]string{
+		"currentPassword": "WrongPassword999",
+		"password":        "NewAlicePass456",
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 for wrong current password, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPost, "/api/me/password", aliceToken, map[string]string{
+		"currentPassword": "AlicePassword123",
+		"password":        "AlicePassword123",
+	})
+	if resp.StatusCode != 400 {
+		t.Fatalf("expected 400 when new password equals current password, got %d", resp.StatusCode)
+	}
+	resp, pwdRes := doJSON(http.MethodPost, "/api/me/password", aliceToken, map[string]string{
+		"currentPassword": "AlicePassword123",
+		"password":        "NewAlicePass456",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("password change failed: %d %v", resp.StatusCode, pwdRes)
+	}
+	newToken, _ := pwdRes["token"].(string)
+	if newToken == "" || newToken == aliceToken {
+		t.Fatalf("expected fresh session token on password change, got %q", newToken)
+	}
+
+	// Old token must be invalidated, new token must be valid
+	_, oldMe := doJSON(http.MethodGet, "/api/me", aliceToken, nil)
+	if oldMe["user"] != nil {
+		t.Fatalf("expected old token to be invalidated, got %v", oldMe["user"])
+	}
+	_, newMe := doJSON(http.MethodGet, "/api/me", newToken, nil)
+	if newMe["user"] == nil || newMe["user"].(map[string]any)["username"] != "alice_pro" {
+		t.Fatalf("expected new token to stay authenticated as alice_pro, got %v", newMe["user"])
+	}
+
+	// Old username / old password fail; new username + new password succeed
+	resp, _ = doJSON(http.MethodPost, "/api/login", "", map[string]string{
+		"username": "alice",
+		"password": "NewAlicePass456",
+	})
+	if resp.StatusCode != 401 {
+		t.Fatalf("expected old username login to fail 401, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPost, "/api/login", "", map[string]string{
+		"username": "alice_pro",
+		"password": "AlicePassword123",
+	})
+	if resp.StatusCode != 401 {
+		t.Fatalf("expected old password login to fail 401, got %d", resp.StatusCode)
+	}
+	resp, _ = doJSON(http.MethodPost, "/api/login", "", map[string]string{
+		"username": "alice_pro",
+		"password": "NewAlicePass456",
+	})
+	if resp.StatusCode != 200 {
+		t.Fatalf("expected new username & new password login to succeed 200, got %d", resp.StatusCode)
+	}
+}

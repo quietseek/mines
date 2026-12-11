@@ -1,4 +1,4 @@
-export type SoundKind = 'dig' | 'sweep' | 'flag' | 'unflag' | 'won' | 'lost';
+export type SoundKind = 'dig' | 'sweep' | 'flag' | 'question' | 'unflag' | 'revive' | 'won' | 'lost';
 
 class SoundEngine {
   private context: AudioContext | null = null;
@@ -160,7 +160,7 @@ class SoundEngine {
       return;
     }
     const now = this.context.currentTime + 0.006;
-    if (['dig', 'sweep', 'flag', 'unflag'].includes(kind)) {
+    if (['dig', 'sweep', 'flag', 'question', 'unflag'].includes(kind)) {
       if (now - this.lastMove < 0.065) return;
       this.lastMove = now;
     }
@@ -170,8 +170,14 @@ class SoundEngine {
       else if (kind === 'flag') {
         this.tone(now, 660, 0.09, 0.28, 'triangle');
         this.tone(now + 0.045, 880, 0.11, 0.2);
+      } else if (kind === 'question') {
+        this.tone(now, 520, 0.08, 0.24, 'sine', 680);
       } else if (kind === 'unflag') this.tone(now, 520, 0.09, 0.26, 'sine', 340);
-      else if (kind === 'lost') {
+      else if (kind === 'revive') {
+        this.tone(now, 240, 0.14, 0.34, 'triangle', 170);
+        this.tone(now + 0.11, 440, 0.13, 0.26, 'sine', 587);
+        this.tone(now + 0.22, 587, 0.18, 0.24, 'sine', 660);
+      } else if (kind === 'lost') {
         this.stop();
         this.softImpact(now);
         this.tone(now, 145, 0.34, 0.36, 'triangle', 55);

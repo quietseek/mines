@@ -38,6 +38,13 @@ export interface LocalServerStatus {
     "error"?: string;
 }
 
+export interface SaveImageResult {
+    "ok": boolean;
+    "canceled"?: boolean;
+    "path"?: string;
+    "error"?: string;
+}
+
 export interface ServerHealth {
     "ok": boolean;
     "site"?: string;

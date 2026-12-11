@@ -17,7 +17,15 @@ import {
   X,
 } from 'lucide-react';
 import type { ApiClient } from '../lib/api';
-import type { AdminOverview, AdminSettings, AdminUserRow, LevelKey, User } from '../lib/types';
+import {
+  getDisplayName,
+  type AdminOverview,
+  type AdminSettings,
+  type AdminUserRow,
+  type LevelKey,
+  type User,
+} from '../lib/types';
+import { UserAvatar } from '../components/UserAvatar';
 
 interface AdminPageProps {
   api: ApiClient;
@@ -70,6 +78,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
   // Create user modal
   const [createOpen, setCreateOpen] = useState(false);
   const [newUser, setNewUser] = useState('');
+  const [newNick, setNewNick] = useState('');
   const [newPass, setNewPass] = useState('');
 
   // Settings form
@@ -121,15 +130,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({
     );
   }
 
-  const filteredUsers = (data?.users || []).filter((u) =>
-    !search.trim() || u.username.toLowerCase().includes(search.trim().toLowerCase())
-  );
+  const filteredUsers = (data?.users || []).filter((u) => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.username.toLowerCase().includes(q) ||
+      (u.nickname || '').toLowerCase().includes(q)
+    );
+  });
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.adminCreateUser(newUser.trim(), newPass);
+      await api.adminCreateUser(newUser.trim(), newPass, newNick.trim());
       setNewUser('');
+      setNewNick('');
       setNewPass('');
       setCreateOpen(false);
       onToast('已创建账号');
@@ -285,7 +300,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索昵称…"
+                placeholder="搜索用户名或昵称…"
               />
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => setCreateOpen(true)}>
@@ -309,14 +324,24 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                     <td colSpan={4} className="empty-cell">无匹配账号</td>
                   </tr>
                 )}
-                {filteredUsers.map((u) => (
+                {filteredUsers.map((u) => {
+                  const display = getDisplayName(u);
+                  return (
                   <tr key={u.id}>
                     <td>
                       <div className="user-cell">
-                        <span className={`user-avatar${u.role === 'admin' ? ' is-admin' : ''}`}>
-                          {u.username.slice(0, 1).toUpperCase()}
-                        </span>
-                        <span style={{ fontWeight: 550 }}>{u.username}</span>
+                        <UserAvatar
+                          avatar={u.avatar}
+                          name={display}
+                          size={28}
+                          className={u.role === 'admin' ? 'is-admin' : ''}
+                        />
+                        <div className="admin-user-names">
+                          <span style={{ fontWeight: 550 }}>{display}</span>
+                          {display !== u.username && (
+                            <span className="admin-user-handle mono">@{u.username}</span>
+                          )}
+                        </div>
                         {u.role === 'admin' && <span className="role-tag">管理员</span>}
                         {u.room && <span className="pill mono mobile-only" style={{ height: 20, fontSize: 10.5, padding: '0 6px' }}>{u.room}</span>}
                       </div>
@@ -371,7 +396,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -554,8 +580,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({
             </div>
             <form onSubmit={handleCreateUser}>
               <div className="field">
-                <label>昵称</label>
+                <label>用户名（登录账号）</label>
                 <input value={newUser} onChange={(e) => setNewUser(e.target.value)} minLength={2} maxLength={16} placeholder="2–16 字" required autoFocus />
+              </div>
+              <div className="field">
+                <label>显示昵称（选填）</label>
+                <input value={newNick} onChange={(e) => setNewNick(e.target.value)} maxLength={20} placeholder="留空则显示用户名" />
               </div>
               <div className="field">
                 <label>初始密码</label>

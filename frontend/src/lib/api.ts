@@ -3,6 +3,7 @@ import type {
   AdminRoomRow,
   AdminSettings,
   LeaderboardResponse,
+  ProfileUpdatePayload,
   PublicSettings,
   User,
 } from './types';
@@ -74,6 +75,20 @@ export class ApiClient {
     return this.request<{ user: User | null; settings: PublicSettings }>('/api/me');
   }
 
+  updateProfile(payload: ProfileUpdatePayload) {
+    return this.request<{ user: User }>('/api/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  changePassword(currentPassword: string, password: string) {
+    return this.request<{ ok: boolean; token: string }>('/api/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, password }),
+    });
+  }
+
   rooms() {
     return this.request<{ rooms: AdminRoomRow[] }>('/api/rooms');
   }
@@ -85,10 +100,10 @@ export class ApiClient {
     });
   }
 
-  register(username: string, password: string, inviteCode: string) {
+  register(username: string, password: string, inviteCode: string, nickname = '', avatar = '') {
     return this.request<{ user: User; token: string }>('/api/register', {
       method: 'POST',
-      body: JSON.stringify({ username, password, inviteCode }),
+      body: JSON.stringify({ username, nickname, avatar, password, inviteCode }),
     });
   }
 
@@ -109,10 +124,10 @@ export class ApiClient {
     return this.request<AdminOverview>('/api/admin/overview');
   }
 
-  adminCreateUser(username: string, password: string) {
+  adminCreateUser(username: string, password: string, nickname = '') {
     return this.request<{ ok: boolean; id: number }>('/api/admin/users', {
       method: 'POST',
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, nickname, password }),
     });
   }
 

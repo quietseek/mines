@@ -21,6 +21,9 @@ type RoomEvent struct {
 type MemberSnapshot struct {
 	ID        int64  `json:"id"`
 	Username  string `json:"username"`
+	Nickname  string `json:"nickname"`
+	Avatar    string `json:"avatar"`
+	Bio       string `json:"bio,omitempty"`
 	Role      string `json:"role"`
 	Score     int    `json:"score"`
 	Online    bool   `json:"online"`
@@ -28,21 +31,23 @@ type MemberSnapshot struct {
 }
 
 type RoomSnapshot struct {
-	Code    string             `json:"code"`
-	Host    int64              `json:"host"`
-	Game    PublicGameView     `json:"game"`
-	Events  []RoomEvent        `json:"events"`
-	Voice   []VoiceParticipant `json:"voice"`
-	Members []MemberSnapshot   `json:"members"`
+	Code        string             `json:"code"`
+	Host        int64              `json:"host"`
+	ReviveLimit int                `json:"reviveLimit"`
+	Game        PublicGameView     `json:"game"`
+	Events      []RoomEvent        `json:"events"`
+	Voice       []VoiceParticipant `json:"voice"`
+	Members     []MemberSnapshot   `json:"members"`
 }
 
 type AdminRoomRow struct {
-	Code    string `json:"code"`
-	Host    string `json:"host"`
-	Level   string `json:"level"`
-	Status  string `json:"status"`
-	Members int    `json:"members"`
-	Round   int    `json:"round"`
+	Code       string `json:"code"`
+	Host       string `json:"host"`
+	HostAvatar string `json:"hostAvatar,omitempty"`
+	Level      string `json:"level"`
+	Status     string `json:"status"`
+	Members    int    `json:"members"`
+	Round      int    `json:"round"`
 }
 
 type roomMember struct {
@@ -57,6 +62,7 @@ type Room struct {
 	ID           string
 	Code         string
 	Host         int64
+	ReviveLimit  int
 	Game         *Game
 	Contributors map[int64]bool
 	Members      map[int64]*roomMember
@@ -326,10 +332,12 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			}
 		}
 		roomID, _ := RandomHex(16)
+		game.MaxRevives = 1
 		room := &Room{
 			ID:           roomID,
 			Code:         code,
 			Host:         actor.ID,
+			ReviveLimit:  1,
 			Game:         game,
 			Contributors: make(map[int64]bool),
 			Members:      make(map[int64]*roomMember),
@@ -412,7 +420,20 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			if m := room.Members[actor.ID]; m != nil {
 				m.Score += res.Opened
 			}
-			h.addEventLocked(room, fmt.Sprintf("%s %s", actor.Username, res.Text))
+			if res.Revived {
+				remaining := room.Game.MaxRevives - room.Game.RevivesUsed
+				if remaining < 0 {
+					remaining = 0
+				}
+				room.Game.LastRevive = &ReviveNotice{
+					By:        actor.DisplayName(),
+					Used:      room.Game.RevivesUsed,
+					Max:       room.Game.MaxRevives,
+					Remaining: remaining,
+					At:        time.Now().UnixMilli(),
+				}
+			}
+			h.addEventLocked(room, fmt.Sprintf("%s %s", actor.DisplayName(), res.Text))
 			if room.Game.Status == "won" || room.Game.Status == "lost" {
 				scores := make(map[int64]int, len(room.Members))
 				for uid, m := range room.Members {
@@ -462,7 +483,7 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 		for uid, other := range room.Members {
 			if uid != actor.ID && other.FlagColor == color {
 				h.mu.Unlock()
-				reply(nil, fmt.Errorf("该旗子颜色已被 %s 使用", other.User.Username))
+				reply(nil, fmt.Errorf("该旗子颜色已被 %s 使用", other.User.DisplayName()))
 				return
 			}
 		}
@@ -476,12 +497,54 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 		}
 		if changed {
 			room.Game.UpdatePlayerFlagColor(actor.ID, color)
-			h.addEventLocked(room, fmt.Sprintf("%s 将旗子颜色设为%s", actor.Username, FlagColorName(color)))
+			h.addEventLocked(room, fmt.Sprintf("%s 将旗子颜色设为%s", actor.DisplayName(), FlagColorName(color)))
 			h.broadcastRoomLocked(room)
 		}
 		h.mu.Unlock()
 		_ = h.store.SetUserFlagColor(actor.ID, color)
 		reply(map[string]any{"color": color}, nil)
+
+	case "revive_limit":
+		var req struct {
+			Count int `json:"count"`
+		}
+		if err := json.Unmarshal(msg.Data, &req); err != nil {
+			reply(nil, errors.New("无效的复活次数"))
+			return
+		}
+		h.mu.Lock()
+		code := h.membership[actor.ID]
+		room := h.rooms[code]
+		if room == nil {
+			h.mu.Unlock()
+			reply(nil, errors.New("请先加入房间"))
+			return
+		}
+		if room.Host != actor.ID {
+			h.mu.Unlock()
+			reply(nil, errors.New("只有房主可以设置复活次数"))
+			return
+		}
+		maxAllowed := len(room.Members)
+		if req.Count < 0 {
+			h.mu.Unlock()
+			reply(nil, errors.New("复活次数不能小于 0"))
+			return
+		}
+		if req.Count > maxAllowed {
+			h.mu.Unlock()
+			reply(nil, fmt.Errorf("复活次数不能超过当前房间人数（%d 人）", maxAllowed))
+			return
+		}
+		changed := room.ReviveLimit != req.Count || room.Game.MaxRevives != req.Count
+		room.ReviveLimit = req.Count
+		room.Game.MaxRevives = req.Count
+		if changed {
+			h.addEventLocked(room, fmt.Sprintf("%s 将可复活次数设为 %d 次", actor.DisplayName(), req.Count))
+			h.broadcastRoomLocked(room)
+		}
+		h.mu.Unlock()
+		reply(map[string]any{"count": req.Count}, nil)
 
 	case "restart":
 		var req struct {
@@ -511,12 +574,19 @@ func (h *Hub) handleMessage(c *Client, msg wsInbound) {
 			reply(nil, err)
 			return
 		}
+		if room.ReviveLimit > len(room.Members) {
+			room.ReviveLimit = len(room.Members)
+		}
+		if room.ReviveLimit < 0 {
+			room.ReviveLimit = 0
+		}
+		nextGame.MaxRevives = room.ReviveLimit
 		room.Game = nextGame
 		room.Contributors = make(map[int64]bool)
 		for _, m := range room.Members {
 			m.Score = 0
 		}
-		h.addEventLocked(room, fmt.Sprintf("%s 开始了新一局 · %s", actor.Username, nextGame.Name))
+		h.addEventLocked(room, fmt.Sprintf("%s 开始了新一局 · %s", actor.DisplayName(), nextGame.Name))
 		h.broadcastRoomLocked(room)
 		h.mu.Unlock()
 		reply(map[string]any{"ok": true}, nil)
@@ -585,6 +655,8 @@ func (h *Hub) handleVoiceMessage(c *Client, actor *User, msg wsInbound, reply fu
 			code:     req.Code,
 			userID:   actor.ID,
 			username: actor.Username,
+			nickname: actor.Nickname,
+			avatar:   actor.Avatar,
 			muted:    false,
 			client:   c,
 		}
@@ -679,6 +751,8 @@ func (h *Hub) voiceListLocked(code string) []VoiceParticipant {
 				ID:       p.id,
 				UserID:   p.userID,
 				Username: p.username,
+				Nickname: p.nickname,
+				Avatar:   p.avatar,
 				Muted:    p.muted,
 			})
 		}
@@ -752,6 +826,9 @@ func (h *Hub) snapshotLocked(room *Room) RoomSnapshot {
 		members = append(members, MemberSnapshot{
 			ID:        m.User.ID,
 			Username:  m.User.Username,
+			Nickname:  m.User.Nickname,
+			Avatar:    NormalizeAvatar(m.User.Avatar, m.User.Username),
+			Bio:       m.User.Bio,
 			Role:      m.User.Role,
 			Score:     m.Score,
 			Online:    len(m.Clients) > 0,
@@ -771,12 +848,13 @@ func (h *Hub) snapshotLocked(room *Room) RoomSnapshot {
 		return members[i].ID < members[j].ID
 	})
 	return RoomSnapshot{
-		Code:    room.Code,
-		Host:    room.Host,
-		Game:    room.Game.Public(),
-		Events:  room.Events,
-		Voice:   h.voiceListLocked(room.Code),
-		Members: members,
+		Code:        room.Code,
+		Host:        room.Host,
+		ReviveLimit: room.ReviveLimit,
+		Game:        room.Game.Public(),
+		Events:      room.Events,
+		Voice:       h.voiceListLocked(room.Code),
+		Members:     members,
 	}
 }
 
@@ -784,16 +862,19 @@ func (h *Hub) publicRoomsLocked() []AdminRoomRow {
 	rooms := make([]AdminRoomRow, 0, len(h.rooms))
 	for _, r := range h.rooms {
 		hostName := ""
+		hostAvatar := ""
 		if hm := r.Members[r.Host]; hm != nil {
-			hostName = hm.User.Username
+			hostName = hm.User.DisplayName()
+			hostAvatar = NormalizeAvatar(hm.User.Avatar, hm.User.Username)
 		}
 		rooms = append(rooms, AdminRoomRow{
-			Code:    r.Code,
-			Host:    hostName,
-			Level:   r.Game.Name,
-			Status:  r.Game.Status,
-			Members: len(r.Members),
-			Round:   r.Game.Round,
+			Code:       r.Code,
+			Host:       hostName,
+			HostAvatar: hostAvatar,
+			Level:      r.Game.Name,
+			Status:     r.Game.Status,
+			Members:    len(r.Members),
+			Round:      r.Game.Round,
 		})
 	}
 	sort.Slice(rooms, func(i, j int) bool {
@@ -870,7 +951,9 @@ func (h *Hub) joinLocked(c *Client, room *Room) error {
 			Clients:   make(map[*Client]struct{}),
 		}
 		room.Members[user.ID] = member
-		h.addEventLocked(room, fmt.Sprintf("%s 加入了房间", user.Username))
+		h.addEventLocked(room, fmt.Sprintf("%s 加入了房间", user.DisplayName()))
+	} else {
+		member.User = *user
 	}
 	h.membership[user.ID] = room.Code
 	// Sync all sockets belonging to this account into the same room.
@@ -919,9 +1002,21 @@ func (h *Hub) detachUserLocked(userID int64) {
 		room.Host = bestID
 	}
 	if member != nil {
-		h.addEventLocked(room, fmt.Sprintf("%s 离开了房间", member.User.Username))
+		h.addEventLocked(room, fmt.Sprintf("%s 离开了房间", member.User.DisplayName()))
 	}
+	h.clampReviveLimitLocked(room)
 	h.broadcastRoomLocked(room)
+}
+
+func (h *Hub) clampReviveLimitLocked(room *Room) {
+	maxAllowed := len(room.Members)
+	if room.ReviveLimit > maxAllowed {
+		room.ReviveLimit = maxAllowed
+		room.Game.MaxRevives = maxAllowed
+		h.addEventLocked(room, fmt.Sprintf("房间人数变化，可复活次数已调整为 %d 次", maxAllowed))
+	} else if room.Game.MaxRevives > maxAllowed {
+		room.Game.MaxRevives = maxAllowed
+	}
 }
 
 func (h *Hub) onDisconnect(c *Client) {
@@ -945,7 +1040,7 @@ func (h *Hub) onDisconnect(c *Client) {
 	if len(member.Clients) == 0 {
 		now := time.Now()
 		member.OfflineAt = &now
-		h.addEventLocked(room, fmt.Sprintf("%s 暂时离线", member.User.Username))
+		h.addEventLocked(room, fmt.Sprintf("%s 暂时离线", member.User.DisplayName()))
 	}
 	h.broadcastRoomLocked(room)
 }
@@ -982,6 +1077,77 @@ func (h *Hub) RevokeUser(userID int64) {
 	h.mu.Unlock()
 	for _, cl := range targets {
 		cl.close()
+	}
+}
+
+// DisconnectUserSockets closes active WebSocket connections for userID without detaching them from their room.
+func (h *Hub) DisconnectUserSockets(userID int64) {
+	h.mu.Lock()
+	var targets []*Client
+	for cl := range h.clients {
+		if cl.user != nil && cl.user.ID == userID {
+			targets = append(targets, cl)
+		}
+	}
+	h.mu.Unlock()
+	for _, cl := range targets {
+		cl.close()
+	}
+}
+
+// SyncUserProfile updates cached user info on live clients, rooms, and voice entries and broadcasts changes.
+func (h *Hub) SyncUserProfile(u *User) {
+	if u == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	profileCopy := *u
+	profileCopy.Avatar = NormalizeAvatar(profileCopy.Avatar, profileCopy.Username)
+	profileMsg := wsOutbound{Event: "profile", Data: &profileCopy}
+
+	for cl := range h.clients {
+		if cl.user != nil && cl.user.ID == u.ID {
+			cp := profileCopy
+			cl.user = &cp
+			cl.sendJSON(profileMsg)
+		}
+	}
+
+	voiceTouched := make(map[string]bool)
+	for _, p := range h.voice {
+		if p.userID == u.ID {
+			p.username = profileCopy.Username
+			p.nickname = profileCopy.Nickname
+			p.avatar = profileCopy.Avatar
+			voiceTouched[p.code] = true
+		}
+	}
+	for code := range voiceTouched {
+		h.publishVoiceLocked(code)
+	}
+
+	if code := h.membership[u.ID]; code != "" {
+		if room := h.rooms[code]; room != nil {
+			if m := room.Members[u.ID]; m != nil {
+				m.User = profileCopy
+				if ValidFlagColor(profileCopy.FlagColor) && profileCopy.FlagColor != m.FlagColor {
+					conflict := false
+					for uid, other := range room.Members {
+						if uid != u.ID && other.FlagColor == profileCopy.FlagColor {
+							conflict = true
+							break
+						}
+					}
+					if !conflict {
+						m.FlagColor = profileCopy.FlagColor
+						room.Game.UpdatePlayerFlagColor(u.ID, profileCopy.FlagColor)
+					}
+				}
+				h.broadcastRoomLocked(room)
+			}
+		}
 	}
 }
 
@@ -1035,16 +1201,19 @@ func (h *Hub) OnlineSnapshot() (online map[int64]bool, membership map[int64]stri
 	rooms = make([]AdminRoomRow, 0, len(h.rooms))
 	for _, r := range h.rooms {
 		hostName := ""
+		hostAvatar := ""
 		if hm := r.Members[r.Host]; hm != nil {
-			hostName = hm.User.Username
+			hostName = hm.User.DisplayName()
+			hostAvatar = NormalizeAvatar(hm.User.Avatar, hm.User.Username)
 		}
 		rooms = append(rooms, AdminRoomRow{
-			Code:    r.Code,
-			Host:    hostName,
-			Level:   r.Game.Name,
-			Status:  r.Game.Status,
-			Members: len(r.Members),
-			Round:   r.Game.Round,
+			Code:       r.Code,
+			Host:       hostName,
+			HostAvatar: hostAvatar,
+			Level:      r.Game.Name,
+			Status:     r.Game.Status,
+			Members:    len(r.Members),
+			Round:      r.Game.Round,
 		})
 	}
 	sort.Slice(rooms, func(i, j int) bool { return rooms[i].Code < rooms[j].Code })

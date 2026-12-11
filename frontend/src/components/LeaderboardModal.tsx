@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { RefreshCw, Trophy, X } from 'lucide-react';
 import type { ApiClient } from '../lib/api';
-import type { LeaderboardResponse } from '../lib/types';
+import { getDisplayName, type LeaderboardResponse } from '../lib/types';
+import { UserAvatar } from './UserAvatar';
 
 interface LeaderboardModalProps {
   open: boolean;
@@ -91,8 +92,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             className="member-row"
             style={{ marginBottom: 12, border: '1px solid var(--accent-soft)', background: 'var(--accent-soft)' }}
           >
-            <span style={{ fontWeight: 600 }}>
-              #{data.me.rank} {data.me.username}
+            <span className="leaderboard-player-cell" style={{ fontWeight: 600 }}>
+              <span className="mono">#{data.me.rank}</span>
+              <UserAvatar avatar={data.me.avatar} name={getDisplayName(data.me)} size={24} />
+              <span>{getDisplayName(data.me)}</span>
             </span>
             <span className="mono" style={{ fontSize: 12.5 }}>
               {data.me.wins} 胜 · {data.me.winRate}% · {data.me.revealed} 格
@@ -122,16 +125,24 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                   </td>
                 </tr>
               )}
-              {data?.players.map((p) => (
-                <tr key={p.id}>
-                  <td className="mono">{p.rank}</td>
-                  <td style={{ fontWeight: 550 }}>{p.username}</td>
-                  <td className="mono">{p.wins}</td>
-                  <td className="mono">{p.winRate}%</td>
-                  <td className="mono">{p.revealed}</td>
-                  {level !== 'all' && <td className="mono">{formatDuration(p.bestTimeMs)}</td>}
-                </tr>
-              ))}
+              {data?.players.map((p) => {
+                const name = getDisplayName(p);
+                return (
+                  <tr key={p.id}>
+                    <td className="mono">{p.rank}</td>
+                    <td>
+                      <span className="leaderboard-player-cell" title={p.bio || `@${p.username}`}>
+                        <UserAvatar avatar={p.avatar} name={name} size={24} />
+                        <span className="leaderboard-player-name">{name}</span>
+                      </span>
+                    </td>
+                    <td className="mono">{p.wins}</td>
+                    <td className="mono">{p.winRate}%</td>
+                    <td className="mono">{p.revealed}</td>
+                    {level !== 'all' && <td className="mono">{formatDuration(p.bestTimeMs)}</td>}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

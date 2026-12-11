@@ -13,7 +13,7 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
-const Version = "2.0.3"
+const Version = "2.0.4"
 
 func main() {
 	webFS, _ := fs.Sub(assets, "frontend/dist")

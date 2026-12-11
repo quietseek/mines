@@ -18,14 +18,28 @@ import (
 type User struct {
 	ID         int64  `json:"id"`
 	Username   string `json:"username"`
+	Nickname   string `json:"nickname"`
+	Avatar     string `json:"avatar"`
+	Bio        string `json:"bio"`
 	Role       string `json:"role"`
 	InviteCode string `json:"inviteCode,omitempty"`
 	FlagColor  string `json:"flagColor,omitempty"`
+	CreatedAt  int64  `json:"createdAt,omitempty"`
+}
+
+func (u User) DisplayName() string {
+	if s := strings.TrimSpace(u.Nickname); s != "" {
+		return s
+	}
+	return u.Username
 }
 
 type FullUser struct {
 	ID         int64
 	Username   string
+	Nickname   string
+	Avatar     string
+	Bio        string
 	Salt       string
 	Password   string
 	Role       string
@@ -33,6 +47,14 @@ type FullUser struct {
 	CreatedAt  int64
 	InviteCode string
 	FlagColor  string
+}
+
+type ProfileUpdate struct {
+	Username  *string
+	Nickname  *string
+	Avatar    *string
+	Bio       *string
+	FlagColor *string
 }
 
 type Settings struct {
@@ -61,6 +83,9 @@ type AuditRow struct {
 type LeaderboardEntry struct {
 	ID         int64  `json:"id"`
 	Username   string `json:"username"`
+	Nickname   string `json:"nickname"`
+	Avatar     string `json:"avatar"`
+	Bio        string `json:"bio,omitempty"`
 	Games      int    `json:"games"`
 	Wins       int    `json:"wins"`
 	Revealed   int    `json:"revealed"`
@@ -165,6 +190,9 @@ func (s *Store) migrate(adminPassword string) error {
 		{"invite_code", "TEXT"},
 		{"invited_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL"},
 		{"flag_color", "TEXT NOT NULL DEFAULT ''"},
+		{"nickname", "TEXT NOT NULL DEFAULT ''"},
+		{"avatar", "TEXT NOT NULL DEFAULT ''"},
+		{"bio", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, alt := range alterations {
 		if !cols[alt[0]] {
@@ -200,14 +228,14 @@ func (s *Store) migrate(adminPassword string) error {
 			return err
 		}
 		_, err = s.db.Exec(`
-			INSERT INTO users (username, salt, password, role, created_at)
-			VALUES ('admin', ?, ?, 'admin', ?)
+			INSERT INTO users (username, salt, password, role, created_at, avatar)
+			VALUES ('admin', ?, ?, 'admin', ?, ?)
 			ON CONFLICT(username) DO UPDATE SET
 				salt = excluded.salt,
 				password = excluded.password,
 				role = 'admin',
 				disabled = 0
-		`, salt, passHash, time.Now().UnixMilli())
+		`, salt, passHash, time.Now().UnixMilli(), DefaultAvatarForSeed("admin"))
 		if err != nil {
 			return err
 		}
@@ -231,6 +259,29 @@ func (s *Store) migrate(adminPassword string) error {
 	_ = rows.Close()
 	for _, id := range missing {
 		if _, err := s.EnsureInviteCode(id); err != nil {
+			return err
+		}
+	}
+
+	// Ensure all existing users have a default avatar.
+	avRows, err := s.db.Query("SELECT id, username FROM users WHERE avatar IS NULL OR avatar = ''")
+	if err != nil {
+		return err
+	}
+	type userSeed struct {
+		id       int64
+		username string
+	}
+	var missingAvatars []userSeed
+	for avRows.Next() {
+		var item userSeed
+		if err := avRows.Scan(&item.id, &item.username); err == nil {
+			missingAvatars = append(missingAvatars, item)
+		}
+	}
+	_ = avRows.Close()
+	for _, item := range missingAvatars {
+		if _, err := s.db.Exec("UPDATE users SET avatar = ? WHERE id = ?", DefaultAvatarForSeed(item.username), item.id); err != nil {
 			return err
 		}
 	}
@@ -355,14 +406,15 @@ func (s *Store) UserByToken(token string) *User {
 	}
 	var u User
 	err := s.db.QueryRow(`
-		SELECT users.id, users.username, users.role, COALESCE(users.flag_color, '')
+		SELECT users.id, users.username, COALESCE(users.nickname, ''), COALESCE(users.avatar, ''), COALESCE(users.bio, ''), users.role, COALESCE(users.flag_color, ''), COALESCE(users.created_at, 0)
 		FROM sessions
 		JOIN users ON users.id = sessions.user_id
 		WHERE sessions.token = ? AND sessions.expires > ? AND users.disabled = 0
-	`, HashToken(token), time.Now().UnixMilli()).Scan(&u.ID, &u.Username, &u.Role, &u.FlagColor)
+	`, HashToken(token), time.Now().UnixMilli()).Scan(&u.ID, &u.Username, &u.Nickname, &u.Avatar, &u.Bio, &u.Role, &u.FlagColor, &u.CreatedAt)
 	if err != nil {
 		return nil
 	}
+	u.Avatar = NormalizeAvatar(u.Avatar, u.Username)
 	return &u
 }
 
@@ -380,6 +432,7 @@ func (s *Store) OwnProfile(u *User) *User {
 	}
 	code, _ := s.EnsureInviteCode(u.ID)
 	copyUser := *u
+	copyUser.Avatar = NormalizeAvatar(copyUser.Avatar, copyUser.Username)
 	copyUser.InviteCode = code
 	return &copyUser
 }
@@ -389,9 +442,9 @@ func (s *Store) FindUserByUsername(username string) (*FullUser, error) {
 	var disabled int
 	var invite sql.NullString
 	err := s.db.QueryRow(`
-		SELECT id, username, salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
+		SELECT id, username, COALESCE(nickname, ''), COALESCE(avatar, ''), COALESCE(bio, ''), salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
 		FROM users WHERE username = ?
-	`, username).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
+	`, username).Scan(&u.ID, &u.Username, &u.Nickname, &u.Avatar, &u.Bio, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -400,6 +453,7 @@ func (s *Store) FindUserByUsername(username string) (*FullUser, error) {
 	}
 	u.Disabled = disabled != 0
 	u.InviteCode = invite.String
+	u.Avatar = NormalizeAvatar(u.Avatar, u.Username)
 	return &u, nil
 }
 
@@ -408,9 +462,9 @@ func (s *Store) FindUserByID(id int64) (*FullUser, error) {
 	var disabled int
 	var invite sql.NullString
 	err := s.db.QueryRow(`
-		SELECT id, username, salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
+		SELECT id, username, COALESCE(nickname, ''), COALESCE(avatar, ''), COALESCE(bio, ''), salt, password, role, disabled, created_at, invite_code, COALESCE(flag_color, '')
 		FROM users WHERE id = ?
-	`, id).Scan(&u.ID, &u.Username, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
+	`, id).Scan(&u.ID, &u.Username, &u.Nickname, &u.Avatar, &u.Bio, &u.Salt, &u.Password, &u.Role, &disabled, &u.CreatedAt, &invite, &u.FlagColor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -419,10 +473,11 @@ func (s *Store) FindUserByID(id int64) (*FullUser, error) {
 	}
 	u.Disabled = disabled != 0
 	u.InviteCode = invite.String
+	u.Avatar = NormalizeAvatar(u.Avatar, u.Username)
 	return &u, nil
 }
 
-func (s *Store) RegisterInvitedUser(username, password, rawInviteCode string) (*User, error) {
+func (s *Store) RegisterInvitedUser(username, nickname, avatar, password, rawInviteCode string) (*User, error) {
 	inviteCode := strings.ToUpper(strings.TrimSpace(rawInviteCode))
 	if !inviteCodePattern.MatchString(inviteCode) {
 		return nil, &APIError{Status: 403, Message: "注册需要有效邀请码"}
@@ -431,12 +486,23 @@ func (s *Store) RegisterInvitedUser(username, password, rawInviteCode string) (*
 	if err := s.db.QueryRow("SELECT id FROM users WHERE invite_code = ? AND disabled = 0", inviteCode).Scan(&inviterID); err != nil {
 		return nil, &APIError{Status: 403, Message: "邀请码无效或已停用"}
 	}
+	username = strings.TrimSpace(username)
 	if !ValidName(username) || strings.EqualFold(username, "admin") || !ValidPassword(password) {
-		return nil, &APIError{Status: 400, Message: "昵称 2–16 字（不可为 admin），密码 8–128 位"}
+		return nil, &APIError{Status: 400, Message: "用户名 2–16 字（不可为 admin），密码 8–128 位"}
+	}
+	cleanNick, ok := SanitizeNickname(nickname)
+	if !ok {
+		return nil, &APIError{Status: 400, Message: "昵称最多 20 字，且不能包含控制字符"}
+	}
+	cleanAvatar := strings.TrimSpace(avatar)
+	if cleanAvatar == "" {
+		cleanAvatar = DefaultAvatarForSeed(username)
+	} else if !ValidAvatar(cleanAvatar) {
+		return nil, &APIError{Status: 400, Message: "无效的头像格式"}
 	}
 	var existing int64
 	if err := s.db.QueryRow("SELECT id FROM users WHERE username = ?", username).Scan(&existing); err == nil {
-		return nil, &APIError{Status: 409, Message: "昵称已被使用"}
+		return nil, &APIError{Status: 409, Message: "用户名已被使用"}
 	}
 	salt, passHash, err := PasswordRecord(password)
 	if err != nil {
@@ -451,23 +517,38 @@ func (s *Store) RegisterInvitedUser(username, password, rawInviteCode string) (*
 	if err != nil {
 		return nil, err
 	}
+	nowMs := time.Now().UnixMilli()
 	res, err := s.db.Exec(`
-		INSERT INTO users (username, salt, password, role, created_at, invite_code, invited_by)
-		VALUES (?, ?, ?, 'player', ?, ?, ?)
-	`, username, salt, passHash, time.Now().UnixMilli(), ownCode, inviterID)
+		INSERT INTO users (username, nickname, avatar, bio, salt, password, role, created_at, invite_code, invited_by)
+		VALUES (?, ?, ?, '', ?, ?, 'player', ?, ?, ?)
+	`, username, cleanNick, cleanAvatar, salt, passHash, nowMs, ownCode, inviterID)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			return nil, &APIError{Status: 409, Message: "昵称已被使用"}
+			return nil, &APIError{Status: 409, Message: "用户名已被使用"}
 		}
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	return &User{ID: id, Username: username, Role: "player", InviteCode: ownCode}, nil
+	return &User{
+		ID:         id,
+		Username:   username,
+		Nickname:   cleanNick,
+		Avatar:     cleanAvatar,
+		Bio:        "",
+		Role:       "player",
+		InviteCode: ownCode,
+		CreatedAt:  nowMs,
+	}, nil
 }
 
-func (s *Store) CreatePlayerByAdmin(username, password string) (int64, error) {
+func (s *Store) CreatePlayerByAdmin(username, nickname, password string) (int64, error) {
+	username = strings.TrimSpace(username)
 	if !ValidName(username) || strings.EqualFold(username, "admin") || !ValidPassword(password) {
-		return 0, &APIError{Status: 400, Message: "昵称 2–16 字（不可为 admin），密码 8–128 位"}
+		return 0, &APIError{Status: 400, Message: "用户名 2–16 字（不可为 admin），密码 8–128 位"}
+	}
+	cleanNick, ok := SanitizeNickname(nickname)
+	if !ok {
+		return 0, &APIError{Status: 400, Message: "昵称最多 20 字，且不能包含控制字符"}
 	}
 	salt, passHash, err := PasswordRecord(password)
 	if err != nil {
@@ -477,18 +558,110 @@ func (s *Store) CreatePlayerByAdmin(username, password string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	avatar := DefaultAvatarForSeed(username)
 	res, err := s.db.Exec(`
-		INSERT INTO users (username, salt, password, role, created_at, invite_code)
-		VALUES (?, ?, ?, 'player', ?, ?)
-	`, username, salt, passHash, time.Now().UnixMilli(), ownCode)
+		INSERT INTO users (username, nickname, avatar, bio, salt, password, role, created_at, invite_code)
+		VALUES (?, ?, ?, '', ?, ?, 'player', ?, ?)
+	`, username, cleanNick, avatar, salt, passHash, time.Now().UnixMilli(), ownCode)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
-			return 0, &APIError{Status: 409, Message: "昵称已被使用"}
+			return 0, &APIError{Status: 409, Message: "用户名已被使用"}
 		}
 		return 0, err
 	}
 	id, _ := res.LastInsertId()
 	return id, nil
+}
+
+func (s *Store) UpdateUserProfile(userID int64, patch ProfileUpdate) (*User, error) {
+	current, err := s.FindUserByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil || current.Disabled {
+		return nil, &APIError{Status: 401, Message: "账号不存在或已禁用"}
+	}
+
+	nextUsername := current.Username
+	if patch.Username != nil {
+		candidate := strings.TrimSpace(*patch.Username)
+		if candidate != current.Username {
+			if current.Role == "admin" || strings.EqualFold(current.Username, "admin") {
+				return nil, &APIError{Status: 400, Message: "管理员登录账号不可修改"}
+			}
+			if !ValidName(candidate) || strings.EqualFold(candidate, "admin") {
+				return nil, &APIError{Status: 400, Message: "用户名需为 2–16 字（字母、数字、汉字、_ 或 -，不可为 admin）"}
+			}
+			var existing int64
+			if err := s.db.QueryRow("SELECT id FROM users WHERE username = ? AND id != ?", candidate, userID).Scan(&existing); err == nil {
+				return nil, &APIError{Status: 409, Message: "用户名已被使用"}
+			}
+			nextUsername = candidate
+		}
+	}
+
+	nextNickname := current.Nickname
+	if patch.Nickname != nil {
+		cleanNick, ok := SanitizeNickname(*patch.Nickname)
+		if !ok {
+			return nil, &APIError{Status: 400, Message: "昵称最多 20 字，且不能包含控制字符"}
+		}
+		nextNickname = cleanNick
+	}
+
+	nextAvatar := NormalizeAvatar(current.Avatar, nextUsername)
+	if patch.Avatar != nil {
+		candidate := strings.TrimSpace(*patch.Avatar)
+		if candidate == "" {
+			nextAvatar = DefaultAvatarForSeed(nextUsername)
+		} else if !ValidAvatar(candidate) {
+			return nil, &APIError{Status: 400, Message: "头像格式不支持或图片过大（支持 PNG/JPEG/WebP，不超过 100KB）"}
+		} else {
+			nextAvatar = candidate
+		}
+	}
+
+	nextBio := current.Bio
+	if patch.Bio != nil {
+		cleanBio, ok := SanitizeBio(*patch.Bio)
+		if !ok {
+			return nil, &APIError{Status: 400, Message: "个性签名最多 80 字，且不能包含非法字符"}
+		}
+		nextBio = cleanBio
+	}
+
+	nextFlagColor := current.FlagColor
+	if patch.FlagColor != nil {
+		candidate := strings.TrimSpace(*patch.FlagColor)
+		if candidate != "" && !ValidFlagColor(candidate) {
+			return nil, &APIError{Status: 400, Message: "无效的旗子颜色"}
+		}
+		nextFlagColor = candidate
+	}
+
+	_, err = s.db.Exec(`
+		UPDATE users
+		SET username = ?, nickname = ?, avatar = ?, bio = ?, flag_color = ?
+		WHERE id = ?
+	`, nextUsername, nextNickname, nextAvatar, nextBio, nextFlagColor, userID)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return nil, &APIError{Status: 409, Message: "用户名已被使用"}
+		}
+		return nil, err
+	}
+
+	updated := &User{
+		ID:        current.ID,
+		Username:  nextUsername,
+		Nickname:  nextNickname,
+		Avatar:    nextAvatar,
+		Bio:       nextBio,
+		Role:      current.Role,
+		FlagColor: nextFlagColor,
+		CreatedAt: current.CreatedAt,
+	}
+	return s.OwnProfile(updated), nil
 }
 
 func (s *Store) SetUserDisabled(userID int64, disabled bool) error {
@@ -513,7 +686,7 @@ func (s *Store) ResetPlayerPassword(userID int64, password string) (bool, error)
 	return aff > 0, nil
 }
 
-func (s *Store) UpdateAdminPassword(userID int64, oldPasswordHash, newPassword string) (bool, error) {
+func (s *Store) UpdateUserPassword(userID int64, oldPasswordHash, newPassword string) (bool, error) {
 	salt, passHash, err := PasswordRecord(newPassword)
 	if err != nil {
 		return false, err
@@ -524,6 +697,10 @@ func (s *Store) UpdateAdminPassword(userID int64, oldPasswordHash, newPassword s
 	}
 	aff, _ := res.RowsAffected()
 	return aff > 0, nil
+}
+
+func (s *Store) UpdateAdminPassword(userID int64, oldPasswordHash, newPassword string) (bool, error) {
+	return s.UpdateUserPassword(userID, oldPasswordHash, newPassword)
 }
 
 func (s *Store) DeleteUser(userID int64) error {
@@ -561,6 +738,9 @@ func (s *Store) CountUsers() int {
 type AdminUserRow struct {
 	ID        int64   `json:"id"`
 	Username  string  `json:"username"`
+	Nickname  string  `json:"nickname"`
+	Avatar    string  `json:"avatar"`
+	Bio       string  `json:"bio,omitempty"`
 	Role      string  `json:"role"`
 	Disabled  int     `json:"disabled"`
 	CreatedAt int64   `json:"created_at"`
@@ -569,7 +749,7 @@ type AdminUserRow struct {
 }
 
 func (s *Store) ListUsers(online map[int64]bool, membership map[int64]string) []AdminUserRow {
-	rows, err := s.db.Query("SELECT id, username, role, disabled, created_at FROM users ORDER BY role, id DESC")
+	rows, err := s.db.Query("SELECT id, username, COALESCE(nickname, ''), COALESCE(avatar, ''), COALESCE(bio, ''), role, disabled, created_at FROM users ORDER BY role, id DESC")
 	if err != nil {
 		return []AdminUserRow{}
 	}
@@ -577,7 +757,8 @@ func (s *Store) ListUsers(online map[int64]bool, membership map[int64]string) []
 	out := make([]AdminUserRow, 0)
 	for rows.Next() {
 		var r AdminUserRow
-		if err := rows.Scan(&r.ID, &r.Username, &r.Role, &r.Disabled, &r.CreatedAt); err == nil {
+		if err := rows.Scan(&r.ID, &r.Username, &r.Nickname, &r.Avatar, &r.Bio, &r.Role, &r.Disabled, &r.CreatedAt); err == nil {
+			r.Avatar = NormalizeAvatar(r.Avatar, r.Username)
 			r.Online = online[r.ID]
 			if code, ok := membership[r.ID]; ok && code != "" {
 				c := code
@@ -664,7 +845,7 @@ func (s *Store) ReadLeaderboard(level string, userID int64) (*LeaderboardRespons
 		}
 	}
 	rows, err := s.db.Query(`
-		SELECT u.id, u.username, SUM(s.games) AS games, SUM(s.wins) AS wins, SUM(s.revealed) AS revealed,
+		SELECT u.id, u.username, COALESCE(u.nickname, ''), COALESCE(u.avatar, ''), COALESCE(u.bio, ''), SUM(s.games) AS games, SUM(s.wins) AS wins, SUM(s.revealed) AS revealed,
 			CASE WHEN ? = 'all' THEN NULL ELSE MIN(s.best_time_ms) END AS bestTimeMs
 		FROM player_stats s
 		JOIN users u ON u.id = s.user_id
@@ -683,9 +864,10 @@ func (s *Store) ReadLeaderboard(level string, userID int64) (*LeaderboardRespons
 	for rows.Next() {
 		var e LeaderboardEntry
 		var best sql.NullInt64
-		if err := rows.Scan(&e.ID, &e.Username, &e.Games, &e.Wins, &e.Revealed, &best); err != nil {
+		if err := rows.Scan(&e.ID, &e.Username, &e.Nickname, &e.Avatar, &e.Bio, &e.Games, &e.Wins, &e.Revealed, &best); err != nil {
 			continue
 		}
+		e.Avatar = NormalizeAvatar(e.Avatar, e.Username)
 		rank++
 		e.Rank = rank
 		if e.Games > 0 {

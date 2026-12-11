@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowRight, Plus, RefreshCw, Users } from 'lucide-react';
 import { LEVELS, type AdminRoomRow, type LeaderboardEntry, type LevelKey } from '../lib/types';
 import { PreviewField } from '../components/PreviewField';
+import { UserAvatar } from '../components/UserAvatar';
 
 interface LobbyPageProps {
   myStats?: LeaderboardEntry | null;
@@ -202,7 +203,12 @@ export const LobbyPage: React.FC<LobbyPageProps> = ({
                     </div>
                     <div className="online-room-tile-bottom">
                       <span className="online-room-meta">
-                        {r.level} · {r.host || '房主'}
+                        {r.hostAvatar && (
+                          <UserAvatar avatar={r.hostAvatar} name={r.host || '房主'} size={16} />
+                        )}
+                        <span className="online-room-meta-text">
+                          {r.level} · {r.host || '房主'}
+                        </span>
                       </span>
                       <button
                         type="button"

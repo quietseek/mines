@@ -66,57 +66,76 @@ func FlagColorName(key string) string {
 }
 
 type Cell struct {
-	Mine      bool
-	Open      bool
-	Flag      bool
-	FlagBy    int64
-	FlagColor string
-	Count     int
+	Mine       bool
+	Open       bool
+	Flag       bool
+	FlagBy     int64
+	FlagColor  string
+	Question   bool
+	QuestionBy int64
+	Count      int
 }
 
 type PublicCell struct {
-	Open      bool   `json:"open"`
-	Flag      bool   `json:"flag"`
-	FlagBy    int64  `json:"flagBy,omitempty"`
-	FlagColor string `json:"flagColor,omitempty"`
-	Count     *int   `json:"count,omitempty"`
-	Mine      *bool  `json:"mine,omitempty"`
+	Open       bool   `json:"open"`
+	Flag       bool   `json:"flag"`
+	FlagBy     int64  `json:"flagBy,omitempty"`
+	FlagColor  string `json:"flagColor,omitempty"`
+	Question   bool   `json:"question,omitempty"`
+	QuestionBy int64  `json:"questionBy,omitempty"`
+	Count      *int   `json:"count,omitempty"`
+	Mine       *bool  `json:"mine,omitempty"`
+}
+
+type ReviveNotice struct {
+	By        string `json:"by"`
+	Used      int    `json:"used"`
+	Max       int    `json:"max"`
+	Remaining int    `json:"remaining"`
+	At        int64  `json:"at"`
 }
 
 type Game struct {
-	Level     string
-	Name      string
-	Width     int
-	Height    int
-	Mines     int
-	Round     int
-	Status    string // ready, playing, won, lost
-	StartedAt *int64
-	EndedAt   *int64
-	Exploded  *int
-	Cells     []Cell
+	Level       string
+	Name        string
+	Width       int
+	Height      int
+	Mines       int
+	Round       int
+	Status      string // ready, playing, won, lost
+	StartedAt   *int64
+	EndedAt     *int64
+	Exploded    *int
+	MaxRevives  int
+	RevivesUsed int
+	LastRevive  *ReviveNotice
+	Cells       []Cell
 }
 
 type PublicGameView struct {
-	Level     string       `json:"level"`
-	Name      string       `json:"name"`
-	Width     int          `json:"width"`
-	Height    int          `json:"height"`
-	Mines     int          `json:"mines"`
-	Round     int          `json:"round"`
-	Status    string       `json:"status"`
-	StartedAt *int64       `json:"startedAt"`
-	EndedAt   *int64       `json:"endedAt"`
-	Exploded  *int         `json:"exploded,omitempty"`
-	Opened    int          `json:"opened"`
-	Flags     int          `json:"flags"`
-	Cells     []PublicCell `json:"cells"`
+	Level       string        `json:"level"`
+	Name        string        `json:"name"`
+	Width       int           `json:"width"`
+	Height      int           `json:"height"`
+	Mines       int           `json:"mines"`
+	Round       int           `json:"round"`
+	Status      string        `json:"status"`
+	StartedAt   *int64        `json:"startedAt"`
+	EndedAt     *int64        `json:"endedAt"`
+	Exploded    *int          `json:"exploded,omitempty"`
+	MaxRevives  int           `json:"maxRevives"`
+	RevivesUsed int           `json:"revivesUsed"`
+	LastRevive  *ReviveNotice `json:"lastRevive,omitempty"`
+	Opened      int           `json:"opened"`
+	Flags       int           `json:"flags"`
+	Cells       []PublicCell  `json:"cells"`
 }
 
 type ActResult struct {
-	Opened int
-	Text   string
-	Sound  string
+	Opened  int
+	Text    string
+	Sound   string
+	Revived bool
 }
 
 func CreateGame(level string, round int) (*Game, error) {
@@ -131,14 +150,15 @@ func CreateGame(level string, round int) (*Game, error) {
 		round = 1
 	}
 	return &Game{
-		Level:  cfg.Key,
-		Name:   cfg.Name,
-		Width:  cfg.Width,
-		Height: cfg.Height,
-		Mines:  cfg.Mines,
-		Round:  round,
-		Status: "ready",
-		Cells:  make([]Cell, cfg.Width*cfg.Height),
+		Level:      cfg.Key,
+		Name:       cfg.Name,
+		Width:      cfg.Width,
+		Height:     cfg.Height,
+		Mines:      cfg.Mines,
+		Round:      round,
+		Status:     "ready",
+		MaxRevives: 1,
+		Cells:      make([]Cell, cfg.Width*cfg.Height),
 	}, nil
 }
 
@@ -195,7 +215,7 @@ func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor stri
 	if index < 0 || index >= len(g.Cells) {
 		return nil, errors.New("无效的棋格")
 	}
-	if actionType != "reveal" && actionType != "flag" && actionType != "chord" {
+	if actionType != "reveal" && actionType != "flag" && actionType != "question" && actionType != "chord" {
 		return nil, errors.New("无效的操作")
 	}
 	if g.Status == "won" || g.Status == "lost" {
@@ -218,6 +238,8 @@ func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor stri
 		}
 		cell.Flag = !cell.Flag
 		if cell.Flag {
+			cell.Question = false
+			cell.QuestionBy = 0
 			if !ValidFlagColor(flagColor) {
 				flagColor = DefaultFlagColor()
 			}
@@ -228,6 +250,22 @@ func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor stri
 		cell.FlagBy = 0
 		cell.FlagColor = ""
 		return &ActResult{Opened: 0, Text: "收回了一面旗", Sound: "unflag"}, nil
+	}
+
+	if actionType == "question" {
+		if cell.Open {
+			return nil, nil
+		}
+		cell.Question = !cell.Question
+		if cell.Question {
+			cell.Flag = false
+			cell.FlagBy = 0
+			cell.FlagColor = ""
+			cell.QuestionBy = actorID
+			return &ActResult{Opened: 0, Text: "标了一个问号", Sound: "question"}, nil
+		}
+		cell.QuestionBy = 0
+		return &ActResult{Opened: 0, Text: "取消了一个问号", Sound: "unflag"}, nil
 	}
 
 	var queue []int
@@ -250,12 +288,35 @@ func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor stri
 				queue = append(queue, i)
 			}
 		}
+		if len(queue) == 0 {
+			return nil, nil
+		}
+		for _, i := range queue {
+			if g.Cells[i].Mine && g.RevivesUsed < g.MaxRevives {
+				g.RevivesUsed++
+				remaining := g.MaxRevives - g.RevivesUsed
+				return &ActResult{
+					Opened:  0,
+					Revived: true,
+					Text:    fmt.Sprintf("触雷触发复活（剩余 %d/%d 次）", remaining, g.MaxRevives),
+				}, nil
+			}
+		}
 	} else {
 		if cell.Flag || cell.Open {
 			return nil, nil
 		}
 		if g.Status == "ready" {
 			g.plant(index)
+		}
+		if cell.Mine && g.RevivesUsed < g.MaxRevives {
+			g.RevivesUsed++
+			remaining := g.MaxRevives - g.RevivesUsed
+			return &ActResult{
+				Opened:  0,
+				Revived: true,
+				Text:    fmt.Sprintf("触雷触发复活（剩余 %d/%d 次）", remaining, g.MaxRevives),
+			}, nil
 		}
 		queue = []int{index}
 	}
@@ -274,6 +335,8 @@ func (g *Game) ActBy(actionType string, index int, actorID int64, flagColor stri
 		}
 		visited[i] = struct{}{}
 		c.Open = true
+		c.Question = false
+		c.QuestionBy = 0
 		if c.Mine {
 			now := time.Now().UnixMilli()
 			exp := i
@@ -346,10 +409,12 @@ func (g *Game) Public() PublicGameView {
 			flags++
 		}
 		pc := PublicCell{
-			Open:      c.Open,
-			Flag:      c.Flag,
-			FlagBy:    c.FlagBy,
-			FlagColor: c.FlagColor,
+			Open:       c.Open,
+			Flag:       c.Flag,
+			FlagBy:     c.FlagBy,
+			FlagColor:  c.FlagColor,
+			Question:   c.Question,
+			QuestionBy: c.QuestionBy,
 		}
 		if c.Open || ended {
 			cnt := c.Count
@@ -360,18 +425,21 @@ func (g *Game) Public() PublicGameView {
 		cells[i] = pc
 	}
 	return PublicGameView{
-		Level:     g.Level,
-		Name:      g.Name,
-		Width:     g.Width,
-		Height:    g.Height,
-		Mines:     g.Mines,
-		Round:     g.Round,
-		Status:    g.Status,
-		StartedAt: g.StartedAt,
-		EndedAt:   g.EndedAt,
-		Exploded:  g.Exploded,
-		Opened:    opened,
-		Flags:     flags,
-		Cells:     cells,
+		Level:       g.Level,
+		Name:        g.Name,
+		Width:       g.Width,
+		Height:      g.Height,
+		Mines:       g.Mines,
+		Round:       g.Round,
+		Status:      g.Status,
+		StartedAt:   g.StartedAt,
+		EndedAt:     g.EndedAt,
+		Exploded:    g.Exploded,
+		MaxRevives:  g.MaxRevives,
+		RevivesUsed: g.RevivesUsed,
+		LastRevive:  g.LastRevive,
+		Opened:      opened,
+		Flags:       flags,
+		Cells:       cells,
 	}
 }

@@ -1,16 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { FlagIcon, MineIcon } from './Icons';
-import { normalizeFlagColor, type PublicGame } from '../lib/types';
+import { FlagIcon, MineIcon, QuestionIcon } from './Icons';
+import {
+  normalizeFlagColor,
+  type BoardActionType,
+  type BoardMode,
+  type PublicGame,
+} from '../lib/types';
 
 interface BoardProps {
   game: PublicGame;
-  mode: 'reveal' | 'flag';
+  mode: BoardMode;
   zoom: number;
   memberNames?: Map<number, string>;
   onZoomChange: (nextZoom: number) => void;
   disabled?: boolean;
-  onAction: (type: 'reveal' | 'flag' | 'chord', index: number) => void;
+  onAction: (type: BoardActionType, index: number) => void;
 }
 
 export const MIN_BOARD_ZOOM = 0.45;
@@ -235,6 +240,13 @@ export const Board: React.FC<BoardProps> = ({
     touchStartPos.current = null;
   };
 
+  const cycleMarkAction = (idx: number): 'flag' | 'question' => {
+    const cell = game.cells[idx];
+    if (!cell) return 'flag';
+    if (cell.flag || cell.question) return 'question';
+    return 'flag';
+  };
+
   const handleCellTouchStart = (e: React.TouchEvent, idx: number) => {
     if (disabled || e.touches.length !== 1 || pinchState.current.active) {
       clearLongPress();
@@ -249,7 +261,7 @@ export const Board: React.FC<BoardProps> = ({
       longPressFired.current = true;
       longPressTimer.current = null;
       if (navigator.vibrate) navigator.vibrate(14);
-      onAction('flag', idx);
+      onAction(cycleMarkAction(idx), idx);
     }, 360);
   };
 
@@ -280,14 +292,14 @@ export const Board: React.FC<BoardProps> = ({
       return;
     }
     if (mode === 'reveal' && cell.flag) return;
-    onAction(mode === 'flag' ? 'flag' : 'reveal', idx);
+    onAction(mode, idx);
   };
 
   const handleContextMenu = (e: React.MouseEvent, idx: number) => {
     e.preventDefault();
     if (disabled) return;
     const cell = game.cells[idx];
-    if (cell && !cell.open) onAction('flag', idx);
+    if (cell && !cell.open) onAction(cycleMarkAction(idx), idx);
   };
 
   const handleAuxClick = (e: React.MouseEvent, idx: number) => {
@@ -319,6 +331,9 @@ export const Board: React.FC<BoardProps> = ({
     } else if (e.key === 'f' || e.key === 'F') {
       e.preventDefault();
       onAction('flag', idx);
+    } else if (e.key === 'q' || e.key === 'Q' || e.key === '?') {
+      e.preventDefault();
+      onAction('question', idx);
     } else if (e.key === 'x' || e.key === 'X') {
       e.preventDefault();
       onAction('chord', idx);
@@ -374,12 +389,14 @@ export const Board: React.FC<BoardProps> = ({
                 const isWrongFlag = ended && cell.flag && !cell.mine;
                 const isRightFlag = ended && cell.flag && Boolean(cell.mine);
                 const showMine = Boolean(cell.mine && (cell.open || ended) && !isRightFlag);
+                const isQuestion = Boolean(cell.question && !cell.open && !cell.flag && !showMine);
                 const count = cell.open && !cell.mine ? cell.count ?? 0 : 0;
                 const coord = `${colLabels[idx % game.width]}${Math.floor(idx / game.width) + 1}`;
                 const flagColor = cell.flag && !cell.open && !isWrongFlag
                   ? normalizeFlagColor(cell.flagColor)
                   : undefined;
                 const flagOwner = cell.flag && cell.flagBy ? memberNames?.get(cell.flagBy) : undefined;
+                const questionOwner = isQuestion && cell.questionBy ? memberNames?.get(cell.questionBy) : undefined;
 
                 let cls = 'tile ';
                 if (isExploded) cls += 'open exploded';
@@ -387,7 +404,25 @@ export const Board: React.FC<BoardProps> = ({
                 else if (isRightFlag) cls += 'closed flagged right-flag';
                 else if (cell.open) cls += `open${count > 0 ? ` n${count}` : ''}`;
                 else if (showMine) cls += 'open mine';
-                else cls += `closed${cell.flag ? ' flagged' : ''}`;
+                else if (cell.flag) cls += 'closed flagged';
+                else if (isQuestion) cls += 'closed questioned';
+                else cls += 'closed';
+
+                const tileTitle = flagOwner
+                  ? `${coord} · ${flagOwner} 标旗`
+                  : questionOwner
+                  ? `${coord} · ${questionOwner} 标记疑问`
+                  : isQuestion
+                  ? `${coord} · 疑问`
+                  : undefined;
+
+                const tileAriaLabel = flagOwner
+                  ? `${coord} ${flagOwner} 标旗`
+                  : questionOwner
+                  ? `${coord} ${questionOwner} 标记疑问`
+                  : isQuestion
+                  ? `${coord} 疑问`
+                  : coord;
 
                 return (
                   <button
@@ -395,7 +430,7 @@ export const Board: React.FC<BoardProps> = ({
                     type="button"
                     className={cls}
                     data-flag-color={flagColor}
-                    title={flagOwner ? `${coord} · ${flagOwner} 标记` : undefined}
+                    title={tileTitle}
                     onClick={() => handleClick(idx)}
                     onDoubleClick={() => {
                       if (!disabled && cell.open && (cell.count ?? 0) > 0) {
@@ -409,7 +444,7 @@ export const Board: React.FC<BoardProps> = ({
                     onTouchEnd={clearLongPress}
                     onTouchCancel={clearLongPress}
                     onKeyDown={(e) => handleKeyDown(e, idx)}
-                    aria-label={flagOwner ? `${coord} ${flagOwner} 标记` : coord}
+                    aria-label={tileAriaLabel}
                   >
                     {showMine ? (
                       <MineIcon size={iconSize} />
@@ -417,6 +452,8 @@ export const Board: React.FC<BoardProps> = ({
                       <X size={iconSize} strokeWidth={2.6} />
                     ) : cell.flag && !cell.open ? (
                       <FlagIcon size={iconSize} />
+                    ) : isQuestion ? (
+                      <QuestionIcon size={iconSize} />
                     ) : count > 0 ? (
                       count
                     ) : null}

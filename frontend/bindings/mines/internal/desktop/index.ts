@@ -12,6 +12,7 @@ export type {
     InstallResult,
     LocalServerConfig,
     LocalServerStatus,
+    SaveImageResult,
     ServerHealth,
     ServerProfile
 } from "./models.js";
